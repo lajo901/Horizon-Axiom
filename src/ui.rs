@@ -12,6 +12,22 @@ const HEADER: u32 = 0xFF24384B;
 const WIDGET: u32 = 0xFF26313C;
 const TEXT: u32 = 0xFFE0E7ED;
 
+#[derive(Clone, Copy, Default)]
+pub struct PanelState {
+    pub selected_tab: u8,
+    pub collapsed: u8,
+}
+
+impl PanelState {
+    pub fn toggle(&mut self, section: u8) {
+        self.collapsed ^= 1 << section;
+    }
+
+    fn is_collapsed(self, section: u8) -> bool {
+        self.collapsed & (1 << section) != 0
+    }
+}
+
 pub fn panel_widths(width: f32) -> (f32, f32) {
     let left = (width * 0.22).clamp(176.0, 260.0);
     let right = (width * 0.22).clamp(176.0, 260.0);
@@ -24,6 +40,8 @@ pub fn draw_editor(
     radius: u32,
     lower: bool,
     sizes: Option<(f32, f32)>,
+    panel_state: PanelState,
+    target: Option<[i32; 3]>,
 ) {
     let [width, height] = draw.size();
     let (default_left, default_right) = panel_widths(width);
@@ -100,64 +118,132 @@ pub fn draw_editor(
     }
     draw.fill([right_x, 0.0, right_w, height], BG);
     draw.fill([right_x, 0.0, right_w, 34.0], HEADER);
-    draw.text(
-        "Clipboard   Target Info",
-        [right_x + 10.0, 11.0],
-        0xFFFFFFFF,
-        true,
-    );
-    section(draw, right_x, 42.0, right_w, "Clipboard");
-    draw.fill([right_x + 8.0, 67.0, right_w - 16.0, 48.0], HEADER);
-    draw.text("Empty", [right_x + 20.0, 83.0], TEXT, true);
-    draw.text(
-        "Ctrl+C to copy selection",
-        [right_x + 10.0, 122.0],
-        0xFF87919B,
-        false,
-    );
-    section(draw, right_x, 145.0, right_w, "Palette");
-    draw.text("Recently Used", [right_x + 10.0, 172.0], 0xFF87919B, false);
-    for i in 0..6 {
+    let tab_w = (right_w - 16.0) * 0.5;
+    for (i, name) in ["Clipboard", "Target Info"].iter().enumerate() {
+        let x = right_x + 8.0 + i as f32 * tab_w;
         draw.fill(
-            [right_x + 10.0 + i as f32 * 28.0, 190.0, 22.0, 22.0],
-            [0xFF586472, 0xFF777064, 0xFF4D7251][i % 3],
+            [x, 4.0, tab_w - 2.0, 26.0],
+            if panel_state.selected_tab as usize == i {
+                0xFF3979B9
+            } else {
+                HEADER
+            },
         );
+        draw.text(name, [x + 7.0, 11.0], 0xFFFFFFFF, true);
     }
-    section(draw, right_x, 223.0, right_w, "Active Block");
-    draw.fill([right_x + 10.0, 250.0, 22.0, 22.0], 0xFF777064);
-    draw.text("Stone Bricks", [right_x + 38.0, 252.0], TEXT, false);
-    draw.text(
-        "minecraft:stone_bricks",
-        [right_x + 38.0, 267.0],
-        0xFF87919B,
-        false,
-    );
-    section(draw, right_x, 294.0, right_w, "History");
-    draw.text(
-        "History is not being saved",
-        [right_x + 10.0, 322.0],
-        0xFFB8C7D8,
-        false,
-    );
-    draw.text("(1) Elevation Tool", [right_x + 10.0, 344.0], TEXT, false);
-    section(draw, right_x, 374.0, right_w, "World Properties");
-    for (i, label) in ["Time", "Weather", "Player", "Blocks"].iter().enumerate() {
-        let y = 402.0 + i as f32 * 27.0;
-        draw.fill([right_x + 8.0, y, right_w - 16.0, 23.0], HEADER);
-        draw.text(
-            &format!("▸ {label}"),
-            [right_x + 16.0, y + 6.0],
-            TEXT,
-            false,
-        );
+    let sections = [
+        "Clipboard",
+        "Palette",
+        "Active Block",
+        "History",
+        "World Properties",
+    ];
+    let heights = [82.0, 68.0, 62.0, 60.0, 118.0];
+    let mut y = 42.0;
+    for (index, (name, content_h)) in sections.iter().zip(heights).enumerate() {
+        let collapsed = panel_state.is_collapsed(index as u8);
+        section(draw, right_x, y, right_w, name, collapsed);
+        y += 22.0;
+        if !collapsed {
+            draw_section_content(
+                draw,
+                right_x,
+                y,
+                right_w,
+                index,
+                panel_state.selected_tab,
+                target,
+            );
+            y += content_h;
+        }
     }
     draw.fill([left_w - 2.0, 0.0, 4.0, height], 0xFF34424E);
     draw.fill([right_x - 2.0, 0.0, 4.0, height], 0xFF34424E);
 }
 
-fn section(draw: &mut dyn DrawContext, x: f32, y: f32, width: f32, label: &str) {
+fn section(draw: &mut dyn DrawContext, x: f32, y: f32, width: f32, label: &str, collapsed: bool) {
     draw.fill([x, y, width, 22.0], HEADER);
-    draw.text(&format!("▾ {label}"), [x + 10.0, y + 6.0], 0xFFFFFFFF, true);
+    draw.text(
+        &format!("{} {label}", if collapsed { "▸" } else { "▾" }),
+        [x + 10.0, y + 6.0],
+        0xFFFFFFFF,
+        true,
+    );
+}
+
+fn draw_section_content(
+    draw: &mut dyn DrawContext,
+    x: f32,
+    y: f32,
+    width: f32,
+    index: usize,
+    tab: u8,
+    target: Option<[i32; 3]>,
+) {
+    match index {
+        0 if tab == 0 => {
+            draw.fill([x + 8.0, y + 2.0, width - 16.0, 42.0], HEADER);
+            draw.text("Empty", [x + 20.0, y + 16.0], TEXT, true);
+            draw.text(
+                "Ctrl+C to copy selection",
+                [x + 10.0, y + 50.0],
+                0xFF87919B,
+                false,
+            );
+        }
+        0 => {
+            if let Some([bx, by, bz]) = target {
+                draw.text(
+                    &format!("Block: {bx}, {by}, {bz}"),
+                    [x + 10.0, y + 10.0],
+                    0xFFB8C7D8,
+                    false,
+                );
+            } else {
+                draw.text(
+                    "No target under cursor",
+                    [x + 10.0, y + 10.0],
+                    0xFFB8C7D8,
+                    false,
+                );
+                draw.text(
+                    "Move the crosshair over a block",
+                    [x + 10.0, y + 30.0],
+                    0xFF87919B,
+                    false,
+                );
+            }
+        }
+        1 => {
+            draw.text("Recently Used", [x + 10.0, y + 4.0], 0xFF87919B, false);
+            for i in 0..6 {
+                draw.fill(
+                    [x + 10.0 + i as f32 * 28.0, y + 24.0, 22.0, 22.0],
+                    [0xFF586472, 0xFF777064, 0xFF4D7251][i % 3],
+                );
+            }
+        }
+        2 => {
+            draw.text("No block selected", [x + 10.0, y + 8.0], TEXT, false);
+        }
+        3 => {
+            draw.text(
+                "History is not being saved",
+                [x + 10.0, y + 8.0],
+                0xFFB8C7D8,
+                false,
+            );
+            draw.text("(1) Elevation Tool", [x + 10.0, y + 29.0], TEXT, false);
+        }
+        4 => {
+            for (i, label) in ["Time", "Weather", "Player", "Blocks"].iter().enumerate() {
+                let row_y = y + i as f32 * 27.0;
+                draw.fill([x + 8.0, row_y, width - 16.0, 23.0], HEADER);
+                draw.text(&format!("▸ {label}"), [x + 16.0, row_y + 6.0], TEXT, false);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn draw_icon(draw: &mut dyn DrawContext, tool: ActiveTool, x: f32, y: f32, s: f32) {
@@ -261,11 +347,42 @@ pub fn panel_contains(mouse: [f32; 2], width: f32, sizes: Option<(f32, f32)>) ->
     mouse[0] <= left || mouse[0] >= width - right
 }
 
+pub fn right_action(
+    mouse: [f32; 2],
+    width: f32,
+    sizes: Option<(f32, f32)>,
+    state: PanelState,
+) -> Option<UiAction> {
+    let (_, right) = sizes.unwrap_or_else(|| panel_widths(width));
+    let x = width - right;
+    if mouse[1] <= 34.0 && mouse[0] >= x {
+        let tab_w = (right - 16.0) * 0.5;
+        let tab = ((mouse[0] - x - 8.0) / tab_w).floor() as u8;
+        if tab < 2 {
+            return Some(UiAction::RightTab(tab));
+        }
+    }
+    let heights = [82.0, 68.0, 62.0, 60.0, 118.0];
+    let mut y = 42.0;
+    for (index, content_h) in heights.into_iter().enumerate() {
+        if mouse[0] >= x && (y..y + 22.0).contains(&mouse[1]) {
+            return Some(UiAction::ToggleSection(index as u8));
+        }
+        y += 22.0;
+        if !state.is_collapsed(index as u8) {
+            y += content_h;
+        }
+    }
+    None
+}
+
 #[derive(Clone, Copy)]
 pub enum UiAction {
     Tool(ActiveTool),
     Radius(i32),
     Mode,
+    RightTab(u8),
+    ToggleSection(u8),
 }
 
 fn tool_name(tool: ActiveTool) -> &'static str {

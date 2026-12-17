@@ -31,7 +31,7 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 | Area | Public methods and behavior |
 | --- | --- |
 | `src/lib.rs` | `register` registers the default Right Shift key and M alternate. `client_tick_post` toggles the editor, advances its detached camera, and returns the player when the editor closes. `camera_pose` supplies the observer view. Screen input hooks capture camera movement/look and resize drags. `player_command` tracks editor sessions, requires a session for elevation, applies loaded-column state runs, and performs the server-side camera return. `render_level_stage` draws the live Elevation footprint and selection outline. `screen_render_post` draws the docks. Screen mouse hooks route tool/options clicks, resize the docks, and keep editor mouse input from reaching normal gameplay. |
-| `src/ui.rs` | `draw_editor` draws the Axiom-inspired menu/dock layout and four implemented tool icons. `panel_widths` supplies initial dock sizes. `tool_at` maps left-dock clicks to tool, radius, and mode actions. `panel_contains` identifies dock input regions. Vector icon helpers draw the implemented tools without bundling Axiom assets. |
+| `src/ui.rs` | `draw_editor` draws the Axiom-inspired menu/dock layout, four implemented tool icons, tabs, and collapsible sections. `PanelState` tracks the selected tab and collapsed sections. `panel_widths` supplies initial dock sizes. `tool_at` and `right_action` map dock clicks to tools, radius, mode, tab, and collapse actions. `panel_contains` identifies dock input regions. Vector icon helpers draw the implemented tools without bundling Axiom assets. |
 | `core::selection` | `BlockPos::new`, `Selection::new`, `Selection::bounds`, `SelectionBounds::contains`, and `SelectionBounds::volume` define inclusive block-space selections. |
 | `core::brush` | `BrushShape::contains` tests an integer offset against a sphere, cube, or cylinder. `Falloff::weight` returns a bounded brush weight. |
 | `core::elevation` | `apply_elevation` computes a new height for one sample using the selected mode, strength, radius, distance, and falloff. |
@@ -56,7 +56,7 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 - Replaced the generated greeting hook with an editor key binding, screen panel, block selection input and outline, and independent core modules.
 - Implemented a first working Raise/Lower terrain brush using server-side surface reads and bulk block edits; edits are limited to loaded columns.
 - Added a two-sidebar editor, detached observer camera, survival-safe player return, server-validated editor sessions, and a live colored surface-footprint preview.
-- Reworked the editor docks toward the Axiom reference, added vector icons for the implemented tools, adjustable side widths, and a clickable Raise/Lower mode control.
+- Reworked the editor docks toward the Axiom reference, added vector icons for the implemented tools, adjustable side widths, a clickable Raise/Lower mode control, switchable right-dock tabs, and collapsible sections. Target Info now reports the hovered block coordinates.
 - Added this project summary and repository overview.
 
 ## Current limitation

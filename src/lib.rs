@@ -24,6 +24,7 @@ struct Mod {
     pending_clicks: Mutex<Vec<i32>>,
     panel_widths: Mutex<Option<(f32, f32)>>,
     resize_drag: Mutex<Option<bool>>,
+    panel_state: Mutex<ui::PanelState>,
 }
 
 #[derive(Clone, Copy)]
@@ -46,6 +47,7 @@ impl Default for Mod {
             pending_clicks: Mutex::new(Vec::new()),
             panel_widths: Mutex::new(None),
             resize_drag: Mutex::new(None),
+            panel_state: Mutex::new(ui::PanelState::default()),
         }
     }
 }
@@ -726,6 +728,9 @@ impl Hooks for Mod {
             return;
         }
 
+        let target = host
+            .view_hit()
+            .map(|(_, hit)| [hit.block_x, hit.block_y, hit.block_z]);
         let editor = self
             .editor
             .lock()
@@ -736,6 +741,8 @@ impl Hooks for Mod {
             *self.radius.lock().unwrap_or_else(|p| p.into_inner()),
             *self.lower.lock().unwrap_or_else(|p| p.into_inner()),
             *self.panel_widths.lock().unwrap_or_else(|p| p.into_inner()),
+            *self.panel_state.lock().unwrap_or_else(|p| p.into_inner()),
+            target,
         );
     }
 
@@ -770,35 +777,50 @@ impl Hooks for Mod {
             .editor
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(action) = (event.button == 0)
-            .then(|| {
-                ui::tool_at(
-                    mouse,
-                    editor.active_tool,
-                    rect[2],
-                    *self.radius.lock().unwrap_or_else(|p| p.into_inner()),
-                    Some((left_width, right_width)),
-                )
-            })
-            .flatten()
-        {
-            match action {
-                ui::UiAction::Tool(tool) => editor.active_tool = tool,
-                ui::UiAction::Radius(delta) => {
-                    let mut radius = self.radius.lock().unwrap_or_else(|p| p.into_inner());
-                    *radius = if delta == 0 {
-                        4
-                    } else {
-                        ((*radius as i32 + delta).clamp(1, 32)) as u32
-                    };
+        if event.button == 0 {
+            let panel_state = *self.panel_state.lock().unwrap_or_else(|p| p.into_inner());
+            let action =
+                ui::right_action(mouse, rect[2], Some((left_width, right_width)), panel_state)
+                    .or_else(|| {
+                        ui::tool_at(
+                            mouse,
+                            editor.active_tool,
+                            rect[2],
+                            *self.radius.lock().unwrap_or_else(|p| p.into_inner()),
+                            Some((left_width, right_width)),
+                        )
+                    });
+            if let Some(action) = action {
+                match action {
+                    ui::UiAction::Tool(tool) => editor.active_tool = tool,
+                    ui::UiAction::Radius(delta) => {
+                        let mut radius = self.radius.lock().unwrap_or_else(|p| p.into_inner());
+                        *radius = if delta == 0 {
+                            4
+                        } else {
+                            ((*radius as i32 + delta).clamp(1, 32)) as u32
+                        };
+                    }
+                    ui::UiAction::Mode => {
+                        let mut lower = self.lower.lock().unwrap_or_else(|p| p.into_inner());
+                        *lower = !*lower;
+                    }
+                    ui::UiAction::RightTab(tab) => {
+                        self.panel_state
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .selected_tab = tab;
+                    }
+                    ui::UiAction::ToggleSection(section) => {
+                        self.panel_state
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .toggle(section);
+                    }
                 }
-                ui::UiAction::Mode => {
-                    let mut lower = self.lower.lock().unwrap_or_else(|p| p.into_inner());
-                    *lower = !*lower;
-                }
+                event.cancelled = true;
+                return mod_api::Flow::Cancel;
             }
-            event.cancelled = true;
-            return mod_api::Flow::Cancel;
         }
 
         if ui::panel_contains(mouse, rect[2], Some((left_width, right_width))) {
