@@ -1,10 +1,10 @@
 # Axiom Horizon
 
-A native Rust world editor for Horizon, developed as a clean-room implementation inspired by the feature set of Axiom for Java Minecraft.
+A native Rust reimplementation of Axiom's world editor for Horizon. The port is being written independently against Horizon's API.
 
 The mod is pinned to Horizon build `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` and game version `26.3`. Its first milestone is a client editor shell and independent terrain-editing primitives. No Java implementation or Axiom assets are included.
 
-See [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) for the current feature inventory, method descriptions, progress, and roadmap.
+See [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) for current progress and [docs/AXIOM_PORT.md](docs/AXIOM_PORT.md) for the full feature inventory and port sequence.
 
 ## Project layout
 

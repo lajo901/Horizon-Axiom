@@ -1,12 +1,6 @@
-use crate::core::ActiveTool;
+use crate::core::{ActiveTool, TOOL_CATALOG, ToolCategory};
 use mod_api::DrawContext;
 
-const TOOLS: [ActiveTool; 4] = [
-    ActiveTool::Selection,
-    ActiveTool::Fill,
-    ActiveTool::Painter,
-    ActiveTool::Elevation,
-];
 const BG: u32 = 0xFF101419;
 const HEADER: u32 = 0xFF24384B;
 const WIDGET: u32 = 0xFF26313C;
@@ -52,25 +46,45 @@ pub fn draw_editor(
     draw.fill([0.0, 34.0, left_w, 1.0], 0xFF080A0D);
     draw.text("Tools", [12.0, 40.0], 0xFFB8C7D8, true);
 
-    let cell = ((left_w - 20.0) / 4.0).min(40.0);
+    let cell = ((left_w - 20.0) / 6.0 - 2.0).min(28.0);
     let grid_x = 8.0;
     let grid_y = 56.0;
-    for (i, tool) in TOOLS.iter().enumerate() {
-        let col = i;
-        let row = 0;
+    for (i, definition) in TOOL_CATALOG.iter().enumerate() {
+        let col = i % 6;
+        let row = i / 6;
         let x = grid_x + col as f32 * (cell + 2.0);
         let y = grid_y + row as f32 * (cell + 2.0);
         draw.fill(
             [x, y, cell, cell],
-            if *tool == active { 0xFF3979B9 } else { HEADER },
+            if definition.id == active {
+                0xFF3979B9
+            } else if definition.implemented {
+                HEADER
+            } else {
+                0xFF1C242D
+            },
         );
-        draw_icon(draw, *tool, x + cell * 0.18, y + cell * 0.18, cell * 0.64);
+        draw_icon(
+            draw,
+            definition.id,
+            x + cell * 0.18,
+            y + cell * 0.18,
+            cell * 0.64,
+        );
+        if definition.implemented {
+            draw.fill([x + cell - 4.0, y + 2.0, 2.0, 2.0], 0xFF65DCA4);
+        }
     }
 
-    let options_y = grid_y + cell + 10.0;
+    let options_y = grid_y + 6.0 * (cell + 2.0) + 10.0;
     draw.fill([0.0, options_y, left_w, 24.0], HEADER);
     draw.text("Tool Options", [12.0, options_y + 7.0], 0xFFFFFFFF, true);
-    draw.text(tool_name(active), [12.0, options_y + 36.0], TEXT, true);
+    draw.text(
+        active.definition().name,
+        [12.0, options_y + 36.0],
+        TEXT,
+        true,
+    );
     if active == ActiveTool::Elevation {
         draw.text("Mode", [12.0, options_y + 67.0], 0xFFAAB7C3, false);
         draw.fill([8.0, options_y + 84.0, left_w - 16.0, 30.0], WIDGET);
@@ -78,6 +92,13 @@ pub fn draw_editor(
             if lower { "Lower  v" } else { "Raise  v" },
             [18.0, options_y + 93.0],
             TEXT,
+            false,
+        );
+    } else if active != ActiveTool::Selection {
+        draw.text(
+            "Tool work is pending",
+            [12.0, options_y + 68.0],
+            0xFFFFC76A,
             false,
         );
         draw.text("Brush Radius", [12.0, options_y + 126.0], 0xFFAAB7C3, false);
@@ -256,18 +277,6 @@ fn draw_icon(draw: &mut dyn DrawContext, tool: ActiveTool, x: f32, y: f32, s: f3
             draw.fill([x + s * 0.12, y + s * 0.76, s * 0.65, t], c);
             draw.fill([x + s * 0.72, y + s * 0.08, t, s * 0.8], c);
         }
-        ActiveTool::Fill => {
-            draw.quad(
-                [
-                    [x + s * 0.18, y + s * 0.2],
-                    [x + s * 0.6, y + s * 0.08],
-                    [x + s * 0.82, y + s * 0.56],
-                    [x + s * 0.4, y + s * 0.72],
-                ],
-                c,
-            );
-            draw.fill([x + s * 0.22, y + s * 0.76, s * 0.62, t], c);
-        }
         ActiveTool::Painter => {
             draw.fill([x + s * 0.15, y + s * 0.58, s * 0.68, s * 0.23], c);
             draw.quad(
@@ -301,6 +310,65 @@ fn draw_icon(draw: &mut dyn DrawContext, tool: ActiveTool, x: f32, y: f32, s: f3
                 c,
             );
         }
+        _ => match tool.definition().category {
+            ToolCategory::Selection => {
+                draw.fill([x + s * 0.12, y + s * 0.12, s * 0.76, t], c);
+                draw.fill([x + s * 0.12, y + s * 0.76, s * 0.76, t], c);
+                draw.fill([x + s * 0.12, y + s * 0.12, t, s * 0.76], c);
+                draw.fill([x + s * 0.76, y + s * 0.12, t, s * 0.76], c);
+            }
+            ToolCategory::Terrain => {
+                draw.quad(
+                    [
+                        [x + s * 0.08, y + s * 0.74],
+                        [x + s * 0.35, y + s * 0.27],
+                        [x + s * 0.54, y + s * 0.56],
+                        [x + s * 0.42, y + s * 0.74],
+                    ],
+                    c,
+                );
+                draw.quad(
+                    [
+                        [x + s * 0.38, y + s * 0.74],
+                        [x + s * 0.7, y + s * 0.12],
+                        [x + s * 0.93, y + s * 0.74],
+                        [x + s * 0.8, y + s * 0.74],
+                    ],
+                    c,
+                );
+            }
+            ToolCategory::Painting => {
+                draw.quad(
+                    [
+                        [x + s * 0.12, y + s * 0.63],
+                        [x + s * 0.65, y + s * 0.1],
+                        [x + s * 0.85, y + s * 0.3],
+                        [x + s * 0.32, y + s * 0.83],
+                    ],
+                    c,
+                );
+                draw.fill([x + s * 0.12, y + s * 0.83, s * 0.76, t], c);
+            }
+            ToolCategory::Construction => {
+                draw.quad(
+                    [
+                        [x + s * 0.13, y + s * 0.3],
+                        [x + s * 0.5, y + s * 0.1],
+                        [x + s * 0.87, y + s * 0.3],
+                        [x + s * 0.5, y + s * 0.5],
+                    ],
+                    c,
+                );
+                draw.fill([x + s * 0.13, y + s * 0.34, t, s * 0.4], c);
+                draw.fill([x + s * 0.85, y + s * 0.34, t, s * 0.4], c);
+                draw.fill([x + s * 0.13, y + s * 0.72, s * 0.76, t], c);
+            }
+            ToolCategory::Utility => {
+                draw.fill([x + s * 0.1, y + s * 0.18, s * 0.8, t], c);
+                draw.fill([x + s * 0.1, y + s * 0.46, s * 0.56, t], c);
+                draw.fill([x + s * 0.1, y + s * 0.74, s * 0.8, t], c);
+            }
+        },
     }
 }
 
@@ -312,17 +380,22 @@ pub fn tool_at(
     sizes: Option<(f32, f32)>,
 ) -> Option<UiAction> {
     let (left_w, _) = sizes.unwrap_or_else(|| panel_widths(width));
-    let cell = ((left_w - 20.0) / 4.0).min(40.0);
+    let cell = ((left_w - 20.0) / 6.0 - 2.0).min(28.0);
     let gx = mouse[0] - 8.0;
     let gy = mouse[1] - 56.0;
     if gx >= 0.0 && gy >= 0.0 {
         let col = (gx / (cell + 2.0)) as usize;
         let row = (gy / (cell + 2.0)) as usize;
-        if col < 4 && row == 0 && gx % (cell + 2.0) < cell && gy % (cell + 2.0) < cell {
-            return TOOLS.get(col).copied().map(UiAction::Tool);
+        let index = row * 6 + col;
+        if col < 6
+            && index < TOOL_CATALOG.len()
+            && gx % (cell + 2.0) < cell
+            && gy % (cell + 2.0) < cell
+        {
+            return Some(UiAction::Tool(TOOL_CATALOG[index].id));
         }
     }
-    let options_y = 56.0 + cell + 10.0 + 24.0;
+    let options_y = 56.0 + 6.0 * (cell + 2.0) + 10.0 + 24.0;
     if active == ActiveTool::Elevation && (options_y + 84.0..options_y + 114.0).contains(&mouse[1])
     {
         return Some(UiAction::Mode);
@@ -383,13 +456,4 @@ pub enum UiAction {
     Mode,
     RightTab(u8),
     ToggleSection(u8),
-}
-
-fn tool_name(tool: ActiveTool) -> &'static str {
-    match tool {
-        ActiveTool::Elevation => "Elevation",
-        ActiveTool::Selection => "Select",
-        ActiveTool::Fill => "Fill",
-        ActiveTool::Painter => "Painter",
-    }
 }

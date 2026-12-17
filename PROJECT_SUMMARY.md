@@ -2,7 +2,7 @@
 
 ## Goal
 
-Build a native Rust world editor for Horizon, inspired by Axiom's in-game editor. The intended direction is a close functional analogue developed in small, reviewable stages. The first tools are Elevation (Raise, Lower, Flatten, Flatten Up, Flatten Down), Selection, Fill, and Painter. The initial target is single-player.
+Port the complete feature set of Axiom's in-game world editor to a native Rust mod for Horizon. The port is a clean-room implementation and will proceed by functional systems. The complete inventory and sequence are in [docs/AXIOM_PORT.md](docs/AXIOM_PORT.md). The initial target is single-player.
 
 The installed Axiom 5.5.0 JAR targets Minecraft 26.2 and declares all rights reserved. It is a behavioral reference only. This repository contains no Java implementation or Axiom assets; the Rust implementation is written independently.
 
@@ -31,21 +31,16 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 | Area | Public methods and behavior |
 | --- | --- |
 | `src/lib.rs` | `register` registers the default Right Shift key and M alternate. `client_tick_post` toggles the editor, advances its detached camera, and returns the player when the editor closes. `camera_pose` supplies the observer view. Screen input hooks capture camera movement/look and resize drags. `player_command` tracks editor sessions, requires a session for elevation, applies loaded-column state runs, and performs the server-side camera return. `render_level_stage` draws the live Elevation footprint and selection outline. `screen_render_post` draws the docks. Screen mouse hooks route tool/options clicks, resize the docks, and keep editor mouse input from reaching normal gameplay. |
-| `src/ui.rs` | `draw_editor` draws the Axiom-inspired menu/dock layout, four implemented tool icons, tabs, and collapsible sections. `PanelState` tracks the selected tab and collapsed sections. `panel_widths` supplies initial dock sizes. `tool_at` and `right_action` map dock clicks to tools, radius, mode, tab, and collapse actions. `panel_contains` identifies dock input regions. Vector icon helpers draw the implemented tools without bundling Axiom assets. |
+| `src/ui.rs` | `draw_editor` draws the Axiom-inspired menu/dock layout, 34-tool icon grid, tabs, and collapsible sections. `PanelState` tracks the selected tab and collapsed sections. `panel_widths` supplies initial dock sizes. `tool_at` and `right_action` map dock clicks to tools, radius, mode, tab, and collapse actions. `panel_contains` identifies dock input regions. Vector glyphs are drawn by category without bundling Axiom assets. |
 | `core::selection` | `BlockPos::new`, `Selection::new`, `Selection::bounds`, `SelectionBounds::contains`, and `SelectionBounds::volume` define inclusive block-space selections. |
 | `core::brush` | `BrushShape::contains` tests an integer offset against a sphere, cube, or cylinder. `Falloff::weight` returns a bounded brush weight. |
 | `core::elevation` | `apply_elevation` computes a new height for one sample using the selected mode, strength, radius, distance, and falloff. |
 | `core::history` | `EditHistory::new`, `record`, `undo`, `redo`, `can_undo`, and `can_redo` manage generic edit batches. `BlockChange` stores a position and before/after values. |
-| `core::editor` | `ActiveTool` identifies the four initial tools. `EditorState::set_first_corner` starts or resets a selection, `set_second_corner` sets its opposite corner, and `selection` returns completed bounds. |
+| `core::editor` | `ActiveTool` identifies all 34 catalogued Axiom tools. `TOOL_CATALOG` supplies each tool's label, category, and implementation status. `EditorState::set_first_corner` starts or resets a selection, `set_second_corner` sets its opposite corner, and `selection` returns completed bounds. |
 
 ## Roadmap
 
-1. **Complete Elevation.** Add configurable continuous strokes, all five height modes, and world-backed undo/redo. Improve detached camera chunk tracking so it can explore beyond the client's loaded area.
-3. **Complete Selection and Fill.** Add selection controls, block choice, replacement filters, operation limits, preview, and history.
-4. **Add Painter.** Paint the exposed surface with the configured brush shape, material, falloff, and preview.
-5. **Grow the editor UI.** Replace the four-tool prototype with the complete Axiom tool set and implement the remaining right-dock widgets, tabs, collapse controls, keyboard controls, and persistent preferences.
-6. **Expand terrain tools.** Add smoothing, noise, distortion, roughening, and heightmap workflows after the initial tools are stable.
-7. **Verify in Horizon.** Build against the pinned instance, inspect the launcher build log, and verify each interaction in a disposable test world before using it in a normal world.
+The complete port sequence, grouped by shared foundations and Axiom feature systems, is maintained in [docs/AXIOM_PORT.md](docs/AXIOM_PORT.md). The next implementation block is the shared editing foundation: a complete tool registry, operation batches, full block-state edits, preview geometry and history. Feature validation is deferred until the port has a substantial playable slice.
 
 ## Work completed in this checkout
 
@@ -56,9 +51,10 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 - Replaced the generated greeting hook with an editor key binding, screen panel, block selection input and outline, and independent core modules.
 - Implemented a first working Raise/Lower terrain brush using server-side surface reads and bulk block edits; edits are limited to loaded columns.
 - Added a two-sidebar editor, detached observer camera, survival-safe player return, server-validated editor sessions, and a live colored surface-footprint preview.
-- Reworked the editor docks toward the Axiom reference, added vector icons for the implemented tools, adjustable side widths, a clickable Raise/Lower mode control, switchable right-dock tabs, and collapsible sections. Target Info now reports the hovered block coordinates.
+- Reworked the editor docks toward the Axiom reference, added a 34-tool icon grid with two implemented entries marked, adjustable side widths, a clickable Raise/Lower mode control, switchable right-dock tabs, and collapsible sections. Target Info reports the hovered block coordinates.
+- Catalogued all editor tools and major selection, clipboard, mask, builder, operation, world-property, blueprint, annotation and capability systems for the complete port in `docs/AXIOM_PORT.md`.
 - Added this project summary and repository overview.
 
 ## Current limitation
 
-This is an early development slice, not a complete Axiom port. The current UI only exposes the four tools present in the Rust core, and its dock content is still a functional visual prototype. Elevation currently changes one surface layer per click. The camera currently uses chunks already loaded around the player; moving it far away does not yet request new chunks. The preview likewise shows only columns currently held by the client. Fill and Painter remain UI placeholders.
+This is an early development slice, not a complete Axiom port. The UI catalogs all 34 tools, but only Selection and basic Raise/Lower Elevation currently perform world operations. The rest of the feature inventory remains planned. Elevation changes one surface layer per click. The camera currently uses chunks already loaded around the player; moving it far away does not yet request new chunks. The preview likewise shows only columns currently held by the client.
