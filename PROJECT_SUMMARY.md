@@ -13,8 +13,9 @@ The native project lives in `axiom-horizon/` and is pinned to Horizon build `7ec
 ### Implemented
 
 - Native Horizon mod manifest, SDK dependency, and English key label.
-- Press **M** in a world to open the mod's in-game editor screen. Escape closes it through Horizon's normal screen behavior.
-- A panel with clickable Elevation, Selection, Fill, and Painter tool choices.
+- Press **Right Shift** (default) or **M** to open the editor. Escape closes it through Horizon's normal screen behavior.
+- A dock-inspired editor panel with clickable Elevation, Selection, Fill, and Painter choices, plus Elevation radius controls.
+- Elevation left-click raises and right-click lowers a circular terrain brush by one block. It reads the loaded surface and writes complete block states through Horizon's server-side bulk edit API; the default radius is 4 and smooth falloff limits changes near the edge.
 - Left and right clicks in Selection mode capture block hits as the two selection corners. Mouse actions are captured while the tool is active, and the selected volume is outlined in the world with depth-tested lines.
 - Game-independent selection bounds with inclusive coordinates, containment, and checked volume calculation.
 - Sphere, cube, and cylinder brush membership calculations.
@@ -26,8 +27,8 @@ The native project lives in `axiom-horizon/` and is pinned to Horizon build `7ec
 
 | Area | Public methods and behavior |
 | --- | --- |
-| `src/lib.rs` | `register` registers the M key. `client_tick_post` toggles the editor screen. `mouse_button_pre` records selected block corners and captures selection clicks. `render_level_stage` draws the region outline. `screen_render_post` draws the panel. `screen_mouse_button_pressed_pre` changes the active tool when a tool button is clicked. |
-| `src/ui.rs` | `draw_editor` draws the panel and tool labels. `tool_at` maps a pointer position to a tool. `tool_rect` defines tool button bounds. `tool_title` returns the active tool heading. |
+| `src/lib.rs` | `register` registers the default Right Shift key and M alternate. `client_tick_post` toggles the editor. `mouse_button_pre` sends Elevation operations and records selection corners. `player_command` validates private edit commands and applies loaded-column state runs. `render_level_stage` draws the selection outline. `screen_render_post` draws the panel. `screen_mouse_button_pressed_pre` handles tool and radius controls. |
+| `src/ui.rs` | `draw_editor` draws the editor toolbar and Elevation options. `tool_at` maps screen coordinates to `UiAction::Tool` or `UiAction::Radius`. `tool_name` supplies labels. |
 | `core::selection` | `BlockPos::new`, `Selection::new`, `Selection::bounds`, `SelectionBounds::contains`, and `SelectionBounds::volume` define inclusive block-space selections. |
 | `core::brush` | `BrushShape::contains` tests an integer offset against a sphere, cube, or cylinder. `Falloff::weight` returns a bounded brush weight. |
 | `core::elevation` | `apply_elevation` computes a new height for one sample using the selected mode, strength, radius, distance, and falloff. |
@@ -36,8 +37,7 @@ The native project lives in `axiom-horizon/` and is pinned to Horizon build `7ec
 
 ## Roadmap
 
-1. **Apply terrain edits safely.** Verify the appropriate Horizon world-write route for single-player, build preview-first operations, and commit only after the preview is accepted.
-2. **Complete Elevation.** Add surface sampling and brush interaction for all five height modes, then connect undo and redo to real block changes.
+1. **Complete Elevation.** Add dimension-aware editing, configurable continuous strokes, all five height modes, and world-backed undo/redo.
 3. **Complete Selection and Fill.** Add selection controls, block choice, replacement filters, operation limits, preview, and history.
 4. **Add Painter.** Paint the exposed surface with the configured brush shape, material, falloff, and preview.
 5. **Grow the editor UI.** Add settings panels, keyboard controls, operation feedback, and persistent preferences.
@@ -50,8 +50,9 @@ The native project lives in `axiom-horizon/` and is pinned to Horizon build `7ec
 - Confirmed the Horizon mod guide requires a Rust native or WebAssembly mod; Fabric JAR files cannot run directly in Horizon.
 - Created `axiom-horizon/` with `cargo horizon-mod new`, pinned to the installed build commit, and fetched that build's SDK.
 - Replaced the generated greeting hook with an editor key binding, screen panel, block selection input and outline, and independent core modules.
+- Implemented a first working Raise/Lower terrain brush using server-side surface reads and bulk block edits; edits are currently limited to the Overworld and loaded columns.
 - Added this project summary and repository overview.
 
 ## Current limitation
 
-This is the first development slice, not a complete Axiom port. The selection tool works, but terrain edits are not yet sent to the world, and operations do not yet have a world-backed preview or undo integration.
+This is an early development slice, not a complete Axiom port. Elevation currently changes one surface layer per click, only in loaded Overworld columns; previews, continuous strokes, other dimensions and world-backed undo are not implemented yet. Fill and Painter remain UI placeholders.

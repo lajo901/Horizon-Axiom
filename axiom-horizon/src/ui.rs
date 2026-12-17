@@ -1,95 +1,115 @@
 use crate::core::ActiveTool;
 use mod_api::DrawContext;
 
-const PANEL: [f32; 4] = [22.0, 22.0, 420.0, 252.0];
-const TOOLS: [(ActiveTool, &str); 4] = [
-    (ActiveTool::Elevation, "Elevation"),
-    (ActiveTool::Selection, "Selection"),
-    (ActiveTool::Fill, "Fill"),
-    (ActiveTool::Painter, "Painter"),
+const TOOLBAR: [ActiveTool; 4] = [
+    ActiveTool::Selection,
+    ActiveTool::Fill,
+    ActiveTool::Painter,
+    ActiveTool::Elevation,
 ];
 
-pub fn draw_editor(draw: &mut dyn DrawContext, active_tool: ActiveTool) {
-    draw.fill(PANEL, 0xF20D131B);
-    draw.fill([PANEL[0], PANEL[1], PANEL[2], 30.0], 0xFF192635);
-    draw.text(
-        "Axiom Horizon",
-        [PANEL[0] + 12.0, PANEL[1] + 10.0],
-        0xFFFFFFFF,
-        true,
-    );
-    draw.text(
-        "Terrain editor",
-        [PANEL[0] + 12.0, PANEL[1] + 43.0],
-        0xFF92A9BA,
-        false,
-    );
-
-    for (index, (tool, label)) in TOOLS.iter().enumerate() {
-        let rect = tool_rect(index);
+pub fn draw_editor(draw: &mut dyn DrawContext, active: ActiveTool, radius: u32, lower: bool) {
+    let [width, height] = draw.size();
+    let panel_w = 292.0_f32.min(width - 24.0).max(220.0);
+    let left = 20.0;
+    let top = (height - 330.0).max(20.0);
+    draw.fill([left, top, panel_w, 330.0], 0xEE101419);
+    draw.fill([left, top, panel_w, 28.0], 0xFF24384B);
+    draw.text("AXIOM HORIZON", [left + 12.0, top + 9.0], 0xFFFFFFFF, true);
+    for (index, tool) in TOOLBAR.into_iter().enumerate() {
+        let x = left + 8.0 + index as f32 * 68.0;
+        let selected = tool == active;
         draw.fill(
-            rect,
-            if *tool == active_tool {
-                0xFF287A83
-            } else {
-                0xFF202B36
-            },
+            [x, top + 38.0, 62.0, 28.0],
+            if selected { 0xFF3979B9 } else { 0xFF26313C },
         );
-        draw.text(label, [rect[0] + 10.0, rect[1] + 7.0], 0xFFFFFFFF, false);
+        draw.text(tool_name(tool), [x + 5.0, top + 47.0], 0xFFFFFFFF, false);
     }
-
-    draw.fill([PANEL[0] + 140.0, PANEL[1] + 58.0, 1.0, 154.0], 0xFF344454);
-    draw.text(
-        tool_title(active_tool),
-        [PANEL[0] + 158.0, PANEL[1] + 64.0],
-        0xFFFFFFFF,
-        true,
-    );
-    draw.text(
-        "Core algorithms are being built first.",
-        [PANEL[0] + 158.0, PANEL[1] + 89.0],
-        0xFFB5C1CB,
-        false,
-    );
-    draw.text(
-        "Changes will preview before they reach the world.",
-        [PANEL[0] + 158.0, PANEL[1] + 108.0],
-        0xFFB5C1CB,
-        false,
-    );
-    draw.text(
-        "Press Escape to close",
-        [PANEL[0] + 12.0, PANEL[1] + 226.0],
-        0xFF92A9BA,
-        false,
-    );
+    draw.text("Tool Options", [left + 12.0, top + 82.0], 0xFFB8C7D8, false);
+    draw.fill([left + 8.0, top + 101.0, panel_w - 16.0, 1.0], 0xFF53606B);
+    match active {
+        ActiveTool::Elevation => {
+            draw.text("Elevation", [left + 12.0, top + 118.0], 0xFFFFFFFF, true);
+            draw.text("Mode", [left + 12.0, top + 148.0], 0xFFAAB7C3, false);
+            draw.fill([left + 10.0, top + 163.0, panel_w - 20.0, 30.0], 0xFF26313C);
+            draw.text(
+                if lower { "Lower" } else { "Raise" },
+                [left + 20.0, top + 172.0],
+                0xFFFFFFFF,
+                false,
+            );
+            draw.text(
+                "Left click: Raise   Right click: Lower",
+                [left + 12.0, top + 212.0],
+                0xFFE0E7ED,
+                false,
+            );
+            draw.text(
+                "Brush radius",
+                [left + 12.0, top + 246.0],
+                0xFFAAB7C3,
+                false,
+            );
+            draw.fill([left + 12.0, top + 264.0, 70.0, 30.0], 0xFF26313C);
+            draw.text("-", [left + 42.0, top + 273.0], 0xFFFFFFFF, false);
+            draw.fill([left + 86.0, top + 264.0, 70.0, 30.0], 0xFF26313C);
+            draw.text(
+                &radius.to_string(),
+                [left + 109.0, top + 273.0],
+                0xFFFFFFFF,
+                false,
+            );
+            draw.fill([left + 162.0, top + 264.0, 70.0, 30.0], 0xFF26313C);
+            draw.text("+", [left + 192.0, top + 273.0], 0xFFFFFFFF, false);
+            draw.text(
+                "Smooth falloff · one block per click",
+                [left + 12.0, top + 308.0],
+                0xFF9DAAB5,
+                false,
+            );
+        }
+        other => draw.text(
+            tool_name(other),
+            [left + 12.0, top + 122.0],
+            0xFFFFFFFF,
+            true,
+        ),
+    }
 }
 
-pub fn tool_at(mouse: [f32; 2], _screen_rect: [f32; 4], screen_id: &str) -> Option<ActiveTool> {
-    if screen_id != "mod" || mouse[0] < PANEL[0] || mouse[0] > PANEL[0] + 126.0 {
+pub fn tool_at(mouse: [f32; 2], rect: [f32; 4], active: ActiveTool) -> Option<UiAction> {
+    let left = (rect[2] - 292.0).min(20.0);
+    let top = (rect[3] - 330.0).max(20.0);
+    if mouse[0] < left || mouse[0] > left + 292.0 || mouse[1] < top || mouse[1] > top + 330.0 {
         return None;
     }
-
-    TOOLS.iter().enumerate().find_map(|(index, (tool, _))| {
-        let rect = tool_rect(index);
-        (mouse[1] >= rect[1] && mouse[1] <= rect[1] + rect[3]).then_some(*tool)
-    })
+    if (top + 38.0..=top + 66.0).contains(&mouse[1]) {
+        let index = ((mouse[0] - left - 8.0) / 68.0).floor() as usize;
+        return TOOLBAR.get(index).copied().map(UiAction::Tool);
+    }
+    if active == ActiveTool::Elevation && (top + 264.0..=top + 294.0).contains(&mouse[1]) {
+        return if (left + 8.0..left + 82.0).contains(&mouse[0]) {
+            Some(UiAction::Radius(-1))
+        } else if (left + 158.0..left + 234.0).contains(&mouse[0]) {
+            Some(UiAction::Radius(1))
+        } else {
+            None
+        };
+    }
+    None
 }
 
-fn tool_rect(index: usize) -> [f32; 4] {
-    [
-        PANEL[0] + 10.0,
-        PANEL[1] + 58.0 + index as f32 * 34.0,
-        120.0,
-        28.0,
-    ]
+#[derive(Clone, Copy)]
+pub enum UiAction {
+    Tool(ActiveTool),
+    Radius(i32),
 }
 
-fn tool_title(tool: ActiveTool) -> &'static str {
+fn tool_name(tool: ActiveTool) -> &'static str {
     match tool {
-        ActiveTool::Elevation => "Raise / Lower / Flatten",
-        ActiveTool::Selection => "Region selection",
-        ActiveTool::Fill => "Fill selection",
-        ActiveTool::Painter => "Surface painter",
+        ActiveTool::Elevation => "Elevation",
+        ActiveTool::Selection => "Select",
+        ActiveTool::Fill => "Fill",
+        ActiveTool::Painter => "Painter",
     }
 }
