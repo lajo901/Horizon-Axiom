@@ -83,6 +83,21 @@ pub fn draw_editor(
     }
 
     let right_x = width - right_w;
+    draw.fill([left_w, 0.0, width - left_w - right_w, 34.0], 0xFF171C22);
+    let mut menu_x = left_w + 10.0;
+    for label in [
+        "File",
+        "Edit",
+        "Select",
+        "View",
+        "Operations",
+        "Tool Masks",
+        "Window",
+        "Help",
+    ] {
+        draw.text(label, [menu_x, 11.0], 0xFFE0E7ED, false);
+        menu_x += draw.text_width(label) + 13.0;
+    }
     draw.fill([right_x, 0.0, right_w, height], BG);
     draw.fill([right_x, 0.0, right_w, 34.0], HEADER);
     draw.text(
