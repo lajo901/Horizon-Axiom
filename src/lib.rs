@@ -6,7 +6,7 @@ use mod_api::{
     KeyConflictContext, KeyRegistration, MouseButtonPreEvent, PlayerCommandEvent,
     PlayerLoggedOutEvent, Registrar, RegistrationContext, RenderLevelStage, RenderLevelStageEvent,
     ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent, ScreenMouseButtonPressedPreEvent,
-    ScreenRenderPostEvent, ServerHost, Text, WorldDepth, WorldLine,
+    ScreenRenderPostEvent, ServerHost, Text, WorldDepth, WorldLine, WorldQuad,
 };
 use std::{collections::HashSet, sync::Mutex};
 
@@ -20,6 +20,10 @@ struct Mod {
     lower: Mutex<bool>,
     camera: Mutex<Option<EditorCamera>>,
     sessions: Mutex<HashSet<u128>>,
+    movement_keys: Mutex<HashSet<&'static str>>,
+    pending_clicks: Mutex<Vec<i32>>,
+    panel_widths: Mutex<Option<(f32, f32)>>,
+    resize_drag: Mutex<Option<bool>>,
 }
 
 #[derive(Clone, Copy)]
@@ -38,6 +42,10 @@ impl Default for Mod {
             lower: Mutex::new(false),
             camera: Mutex::new(None),
             sessions: Mutex::new(HashSet::new()),
+            movement_keys: Mutex::new(HashSet::new()),
+            pending_clicks: Mutex::new(Vec::new()),
+            panel_widths: Mutex::new(None),
+            resize_drag: Mutex::new(None),
         }
     }
 }
@@ -68,6 +76,10 @@ impl Hooks for Mod {
                 let camera = self.camera.lock().unwrap_or_else(|p| p.into_inner()).take();
                 host.mod_screen_close(MOD_ID);
                 if let Some(camera) = camera {
+                    self.movement_keys
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .clear();
                     let dimension = host
                         .camera()
                         .map(|c| c.dimension)
@@ -87,34 +99,61 @@ impl Hooks for Mod {
                 .unwrap_or_else(|p| p.into_inner())
                 .as_mut()
             {
+                for button in self
+                    .pending_clicks
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .drain(..)
+                {
+                    if let Some((_, hit)) = host.view_hit() {
+                        let dimension = host
+                            .camera()
+                            .map(|c| c.dimension)
+                            .unwrap_or_else(|| "minecraft:overworld".into());
+                        let radius = *self.radius.lock().unwrap_or_else(|p| p.into_inner());
+                        let lower = button == 1;
+                        *self.lower.lock().unwrap_or_else(|p| p.into_inner()) = lower;
+                        let mode = if lower { "lower" } else { "raise" };
+                        let command = format!(
+                            "/axiom_horizon_elevate {} {} {} {} {}",
+                            dimension, hit.block_x, hit.block_z, radius, mode
+                        );
+                        if let Err(error) = host.send_chat(&command) {
+                            let _ = host.show_action_bar(Text::literal(format!(
+                                "Elevation failed: {error}"
+                            )));
+                        }
+                    }
+                }
+                let movement = self.movement_keys.lock().unwrap_or_else(|p| p.into_inner());
                 let yaw = camera.yaw.to_radians();
                 let forward = [-(yaw.sin() as f64), yaw.cos() as f64];
                 let right = [forward[1], -forward[0]];
-                let speed = if host.is_key_down("key.keyboard.left.control") {
+                let speed = if movement.contains("key.keyboard.left.control") {
                     0.8
                 } else {
                     0.28
                 };
-                if host.is_key_down("key.keyboard.w") {
+                if movement.contains("key.keyboard.w") {
                     camera.position[0] += forward[0] * speed;
                     camera.position[2] += forward[1] * speed;
                 }
-                if host.is_key_down("key.keyboard.s") {
+                if movement.contains("key.keyboard.s") {
                     camera.position[0] -= forward[0] * speed;
                     camera.position[2] -= forward[1] * speed;
                 }
-                if host.is_key_down("key.keyboard.d") {
+                if movement.contains("key.keyboard.d") {
                     camera.position[0] += right[0] * speed;
                     camera.position[2] += right[1] * speed;
                 }
-                if host.is_key_down("key.keyboard.a") {
+                if movement.contains("key.keyboard.a") {
                     camera.position[0] -= right[0] * speed;
                     camera.position[2] -= right[1] * speed;
                 }
-                if host.is_key_down("key.keyboard.space") {
+                if movement.contains("key.keyboard.space") {
                     camera.position[1] += speed;
                 }
-                if host.is_key_down("key.keyboard.left.shift") {
+                if movement.contains("key.keyboard.left.shift") {
                     camera.position[1] -= speed;
                 }
                 let _ = host.set_local_rotation(camera.yaw, camera.pitch);
@@ -122,6 +161,10 @@ impl Hooks for Mod {
             return;
         }
         if let Some(camera) = self.camera.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            self.movement_keys
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
             let dimension = host
                 .camera()
                 .map(|c| c.dimension)
@@ -156,69 +199,10 @@ impl Hooks for Mod {
 
     fn mouse_button_pre(
         &self,
-        host: &mut dyn ClientHost,
-        event: &mut MouseButtonPreEvent,
+        _: &mut dyn ClientHost,
+        _: &mut MouseButtonPreEvent,
     ) -> mod_api::Flow {
-        if !host.playing()
-            || host.mod_screen() != Some(MOD_ID)
-            || !(event.button == 0 || event.button == 1)
-        {
-            return mod_api::Flow::Continue;
-        }
-
-        let active_tool = self
-            .editor
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .active_tool;
-        if active_tool == core::ActiveTool::Elevation {
-            if !event.pressed {
-                return mod_api::Flow::Cancel;
-            }
-            if let Some((_, hit)) = host.view_hit() {
-                let dimension = host
-                    .camera()
-                    .map(|c| c.dimension)
-                    .unwrap_or_else(|| "minecraft:overworld".into());
-                let radius = *self.radius.lock().unwrap_or_else(|p| p.into_inner());
-                let mode = if event.button == 1 { "lower" } else { "raise" };
-                *self.lower.lock().unwrap_or_else(|p| p.into_inner()) = mode == "lower";
-                let command = format!(
-                    "/axiom_horizon_elevate {} {} {} {} {}",
-                    dimension, hit.block_x, hit.block_z, radius, mode
-                );
-                if let Err(error) = host.send_chat(&command) {
-                    let _ =
-                        host.show_action_bar(Text::literal(format!("Elevation failed: {error}")));
-                }
-            }
-            event.cancelled = true;
-            return mod_api::Flow::Cancel;
-        }
-        if active_tool != core::ActiveTool::Selection {
-            return mod_api::Flow::Continue;
-        }
-
-        if event.pressed {
-            if let Some((_, hit)) = host.view_hit() {
-                let pos = core::BlockPos::new(hit.block_x, hit.block_y, hit.block_z);
-                let mut editor = self
-                    .editor
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let point = if event.button == 0 {
-                    editor.set_first_corner(pos);
-                    "First"
-                } else {
-                    editor.set_second_corner(pos);
-                    "Second"
-                };
-                let message = format!("Selection {point} corner: {}, {}, {}", pos.x, pos.y, pos.z);
-                let _ = host.show_action_bar(Text::literal(message));
-            }
-        }
-        event.cancelled = true;
-        mod_api::Flow::Cancel
+        mod_api::Flow::Continue
     }
 
     fn camera_pose(&self, _: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
@@ -251,6 +235,12 @@ impl Hooks for Mod {
                     | "key.keyboard.left.control"
             )
         {
+            if let Some(key) = movement_key(event.key) {
+                self.movement_keys
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(key);
+            }
             event.cancelled = true;
             return mod_api::Flow::Cancel;
         }
@@ -274,6 +264,12 @@ impl Hooks for Mod {
                     | "key.keyboard.left.control"
             )
         {
+            if let Some(key) = movement_key(event.key) {
+                self.movement_keys
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(key);
+            }
             event.cancelled = true;
             return mod_api::Flow::Cancel;
         }
@@ -285,6 +281,21 @@ impl Hooks for Mod {
         host: &dyn ClientHost,
         event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>,
     ) -> mod_api::Flow {
+        if host.mod_screen() == Some(MOD_ID) && event.button == 0 {
+            if let Some(left) = *self.resize_drag.lock().unwrap_or_else(|p| p.into_inner()) {
+                let mut widths = self.panel_widths.lock().unwrap_or_else(|p| p.into_inner());
+                let size = event.screen.rect[2];
+                let (mut l, mut r) = widths.unwrap_or_else(|| ui::panel_widths(size));
+                if left {
+                    l = (l + event.delta[0]).clamp(150.0, size * 0.38);
+                } else {
+                    r = (r - event.delta[0]).clamp(150.0, size * 0.38);
+                }
+                *widths = Some((l, r));
+                event.cancelled = true;
+                return mod_api::Flow::Cancel;
+            }
+        }
         if host.mod_screen() == Some(MOD_ID) && event.button == 2 {
             if let Some(camera) = self
                 .camera
@@ -297,6 +308,37 @@ impl Hooks for Mod {
             }
             event.cancelled = true;
             return mod_api::Flow::Cancel;
+        }
+        mod_api::Flow::Continue
+    }
+
+    fn screen_mouse_button_released_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut mod_api::ScreenMouseButtonReleasedPreEvent<'_>,
+    ) -> mod_api::Flow {
+        if host.mod_screen() == Some(MOD_ID) {
+            if event.button == 0 {
+                let was_resizing = self
+                    .resize_drag
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .take()
+                    .is_some();
+                if was_resizing {
+                    event.cancelled = true;
+                    return mod_api::Flow::Cancel;
+                }
+            }
+            let sizes = *self.panel_widths.lock().unwrap_or_else(|p| p.into_inner());
+            if matches!(event.button, 0 | 1) {
+                event.cancelled = true;
+                return mod_api::Flow::Cancel;
+            }
+            if ui::panel_contains(event.screen.mouse, event.screen.rect[2], sizes) {
+                event.cancelled = true;
+                return mod_api::Flow::Cancel;
+            }
         }
         mod_api::Flow::Continue
     }
@@ -555,26 +597,71 @@ impl Hooks for Mod {
                     host.client_surface_heights(&columns, Heightmap::MotionBlockingNoLeaves)
                 {
                     let lower = *self.lower.lock().unwrap_or_else(|p| p.into_inner());
+                    let mode = if lower {
+                        core::ElevationMode::Lower
+                    } else {
+                        core::ElevationMode::Raise
+                    };
+                    let mut quads = Vec::new();
                     for ((x, z), h) in columns.into_iter().zip(heights) {
                         if let Some(y) = h {
-                            let y = if lower { y as f64 - 1.0 } else { y as f64 };
-                            let c = if lower { 0xFFFF766E } else { 0xFF60E8A5 };
-                            lines.push(WorldLine::new(
-                                [x as f64, y, z as f64],
-                                [(x + 1) as f64, y, (z + 1) as f64],
-                                c,
-                                2.0,
+                            let dx = x - hit.block_x;
+                            let dz = z - hit.block_z;
+                            let distance = ((dx * dx + dz * dz) as f32).sqrt();
+                            if core::apply_elevation(
+                                mode,
+                                y,
+                                y,
+                                1.0,
+                                distance,
+                                radius as f32,
+                                core::Falloff::Smooth,
+                            ) == y
+                            {
+                                continue;
+                            }
+                            let bottom = if lower {
+                                f64::from(y - 1)
+                            } else {
+                                f64::from(y)
+                            };
+                            let top = bottom + 1.0;
+                            let x0 = f64::from(x);
+                            let x1 = x0 + 1.0;
+                            let z0 = f64::from(z);
+                            let z1 = z0 + 1.0;
+                            let color = if lower { 0xFFFF766E } else { 0xFF60E8A5 };
+                            let fill = if lower { 0x55FF554D } else { 0x5560E8A5 };
+                            quads.push(WorldQuad::new(
+                                [[x0, top, z0], [x0, top, z1], [x1, top, z1], [x1, top, z0]],
+                                fill,
                                 WorldDepth::Tested,
                             ));
-                            lines.push(WorldLine::new(
-                                [x as f64, y, (z + 1) as f64],
-                                [(x + 1) as f64, y, z as f64],
-                                c,
-                                2.0,
-                                WorldDepth::Tested,
-                            ));
+                            for (from, to) in [
+                                ([x0, bottom, z0], [x0, top, z0]),
+                                ([x0, bottom, z1], [x0, top, z1]),
+                                ([x1, bottom, z0], [x1, top, z0]),
+                                ([x1, bottom, z1], [x1, top, z1]),
+                                ([x0, top, z0], [x1, top, z0]),
+                                ([x1, top, z0], [x1, top, z1]),
+                                ([x1, top, z1], [x0, top, z1]),
+                                ([x0, top, z1], [x0, top, z0]),
+                                ([x0, bottom, z0], [x1, bottom, z0]),
+                                ([x1, bottom, z0], [x1, bottom, z1]),
+                                ([x1, bottom, z1], [x0, bottom, z1]),
+                                ([x0, bottom, z1], [x0, bottom, z0]),
+                            ] {
+                                lines.push(WorldLine::new(
+                                    from,
+                                    to,
+                                    color,
+                                    2.0,
+                                    WorldDepth::Tested,
+                                ));
+                            }
                         }
                     }
+                    let _ = event.draw.quads(&quads);
                 }
             }
         }
@@ -648,6 +735,7 @@ impl Hooks for Mod {
             editor.active_tool,
             *self.radius.lock().unwrap_or_else(|p| p.into_inner()),
             *self.lower.lock().unwrap_or_else(|p| p.into_inner()),
+            *self.panel_widths.lock().unwrap_or_else(|p| p.into_inner()),
         );
     }
 
@@ -661,30 +749,96 @@ impl Hooks for Mod {
         }
         let mouse = event.screen.mouse;
         let rect = event.screen.rect;
+        let (left_width, right_width) = self
+            .panel_widths
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or_else(|| ui::panel_widths(rect[2]));
+
+        if event.button == 0 && (mouse[0] - left_width).abs() <= 4.0 {
+            *self.resize_drag.lock().unwrap_or_else(|p| p.into_inner()) = Some(true);
+            event.cancelled = true;
+            return mod_api::Flow::Cancel;
+        }
+        if event.button == 0 && (mouse[0] - (rect[2] - right_width)).abs() <= 4.0 {
+            *self.resize_drag.lock().unwrap_or_else(|p| p.into_inner()) = Some(false);
+            event.cancelled = true;
+            return mod_api::Flow::Cancel;
+        }
 
         let mut editor = self
             .editor
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(action) = (event.button == 0)
-            .then(|| ui::tool_at(mouse, editor.active_tool))
+            .then(|| {
+                ui::tool_at(
+                    mouse,
+                    editor.active_tool,
+                    rect[2],
+                    *self.radius.lock().unwrap_or_else(|p| p.into_inner()),
+                    Some((left_width, right_width)),
+                )
+            })
             .flatten()
         {
             match action {
                 ui::UiAction::Tool(tool) => editor.active_tool = tool,
                 ui::UiAction::Radius(delta) => {
                     let mut radius = self.radius.lock().unwrap_or_else(|p| p.into_inner());
-                    *radius = ((*radius as i32 + delta).clamp(1, 32)) as u32;
+                    *radius = if delta == 0 {
+                        4
+                    } else {
+                        ((*radius as i32 + delta).clamp(1, 32)) as u32
+                    };
+                }
+                ui::UiAction::Mode => {
+                    let mut lower = self.lower.lock().unwrap_or_else(|p| p.into_inner());
+                    *lower = !*lower;
                 }
             }
             event.cancelled = true;
             return mod_api::Flow::Cancel;
         }
 
-        if ui::panel_contains(mouse, rect) {
+        if ui::panel_contains(mouse, rect[2], Some((left_width, right_width))) {
             event.cancelled = true;
             return mod_api::Flow::Cancel;
         }
-        mod_api::Flow::Continue
+        if event.button == 0 || event.button == 1 {
+            match editor.active_tool {
+                core::ActiveTool::Elevation => self
+                    .pending_clicks
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .push(event.button),
+                core::ActiveTool::Selection => {
+                    if let Some((_, hit)) = host.view_hit() {
+                        let pos = core::BlockPos::new(hit.block_x, hit.block_y, hit.block_z);
+                        if event.button == 0 {
+                            editor.set_first_corner(pos);
+                        } else {
+                            editor.set_second_corner(pos);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        event.cancelled = true;
+        mod_api::Flow::Cancel
+    }
+}
+
+fn movement_key(key: &str) -> Option<&'static str> {
+    match key {
+        "key.keyboard.w" => Some("key.keyboard.w"),
+        "key.keyboard.a" => Some("key.keyboard.a"),
+        "key.keyboard.s" => Some("key.keyboard.s"),
+        "key.keyboard.d" => Some("key.keyboard.d"),
+        "key.keyboard.space" => Some("key.keyboard.space"),
+        "key.keyboard.left.shift" => Some("key.keyboard.left.shift"),
+        "key.keyboard.left.control" => Some("key.keyboard.left.control"),
+        _ => None,
     }
 }
