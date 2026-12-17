@@ -5,7 +5,7 @@ description = "A Rust world editor for Horizon, beginning with a native editor s
 authors = []
 api = "0.2"
 side = "both"
-capabilities = []
+capabilities = ["registries"]
 
 [native]
 game = "26.3"
