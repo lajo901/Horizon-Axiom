@@ -130,6 +130,32 @@ pub fn draw_editor(
                 draw.text(choice.label(), [18.0, row_y + 5.0], TEXT, false);
             }
         }
+    } else if active == ActiveTool::Painter {
+        draw.text("Surface Painter", [12.0, options_y + 68.0], TEXT, true);
+        draw.text(
+            "LMB Paint with held block",
+            [12.0, options_y + 100.0],
+            0xFF65DCA4,
+            false,
+        );
+        draw.text("Brush Radius", [12.0, options_y + 126.0], 0xFFAAB7C3, false);
+        let button_w = (left_w - 28.0) / 3.0;
+        for (i, label) in ["−", &radius.to_string(), "+"].iter().enumerate() {
+            let x = 8.0 + i as f32 * (button_w + 6.0);
+            draw.fill([x, options_y + 144.0, button_w, 30.0], WIDGET);
+            draw.text(
+                label,
+                [x + button_w * 0.5 - 4.0, options_y + 153.0],
+                TEXT,
+                false,
+            );
+        }
+        draw.text(
+            "Circular surface footprint",
+            [12.0, options_y + 186.0],
+            TEXT,
+            false,
+        );
     } else if active == ActiveTool::Selection {
         draw.text("Select two corners", [12.0, options_y + 68.0], TEXT, true);
         draw.text(
@@ -454,7 +480,8 @@ pub fn tool_at(
         ];
         return choices.get(index).copied().map(UiAction::SetElevationMode);
     }
-    if active == ActiveTool::Elevation && (options_y + 144.0..options_y + 174.0).contains(&mouse[1])
+    if matches!(active, ActiveTool::Elevation | ActiveTool::Painter)
+        && (options_y + 144.0..options_y + 174.0).contains(&mouse[1])
     {
         let bw = (left_w - 28.0) / 3.0;
         let index = ((mouse[0] - 8.0) / (bw + 6.0)).floor() as usize;

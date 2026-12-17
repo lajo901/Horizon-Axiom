@@ -26,6 +26,7 @@ struct Mod {
     movement_keys: Mutex<HashSet<&'static str>>,
     pending_edits: Mutex<Vec<PendingElevation>>,
     pending_fills: Mutex<Vec<PendingFill>>,
+    pending_paints: Mutex<Vec<PendingPaint>>,
     pending_history: Mutex<Vec<HistoryAction>>,
     histories: Mutex<HashMap<(u128, String), core::EditHistory<mod_api::BlockState>>>,
     panel_widths: Mutex<Option<(f32, f32)>>,
@@ -54,6 +55,13 @@ struct PendingFill {
     block_state: String,
 }
 
+#[derive(Clone)]
+struct PendingPaint {
+    dimension: String,
+    center: [i32; 2],
+    block_state: String,
+}
+
 #[derive(Clone, Copy)]
 enum HistoryAction {
     Undo,
@@ -71,6 +79,7 @@ impl Default for Mod {
             movement_keys: Mutex::new(HashSet::new()),
             pending_edits: Mutex::new(Vec::new()),
             pending_fills: Mutex::new(Vec::new()),
+            pending_paints: Mutex::new(Vec::new()),
             pending_history: Mutex::new(Vec::new()),
             histories: Mutex::new(HashMap::new()),
             panel_widths: Mutex::new(None),
@@ -205,6 +214,26 @@ impl Hooks for Mod {
                     if let Err(error) = host.send_chat(&command) {
                         let _ =
                             host.show_action_bar(Text::literal(format!("Fill failed: {error}")));
+                    }
+                }
+                for pending in self
+                    .pending_paints
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .drain(..)
+                {
+                    let radius = *self.radius.lock().unwrap_or_else(|p| p.into_inner());
+                    let command = format!(
+                        "/axiom_horizon_paint {} {} {} {} {}",
+                        pending.dimension,
+                        pending.center[0],
+                        pending.center[1],
+                        radius,
+                        pending.block_state
+                    );
+                    if let Err(error) = host.send_chat(&command) {
+                        let _ =
+                            host.show_action_bar(Text::literal(format!("Paint failed: {error}")));
                     }
                 }
                 let movement = self.movement_keys.lock().unwrap_or_else(|p| p.into_inner());
@@ -763,6 +792,115 @@ impl Hooks for Mod {
             }
             return mod_api::Flow::Cancel;
         }
+        if let Some(args) = event.command.strip_prefix("axiom_horizon_paint ") {
+            event.cancelled = true;
+            if !self
+                .sessions
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains(&event.player)
+            {
+                event.replies.push(Text::literal(
+                    "Open the Axiom Horizon editor before editing",
+                ));
+                return mod_api::Flow::Cancel;
+            }
+            let result = (|| -> Result<u64, String> {
+                let mut fields = args.split_whitespace();
+                let dimension = fields.next().ok_or("missing dimension")?;
+                let center_x = parse_fill_coord(fields.next(), "center x")?;
+                let center_z = parse_fill_coord(fields.next(), "center z")?;
+                let radius = fields
+                    .next()
+                    .ok_or("missing radius")?
+                    .parse::<i32>()
+                    .map_err(|_| "invalid radius")?;
+                let state_name = fields.next().ok_or("missing block state")?;
+                if fields.next().is_some()
+                    || !valid_dimension_id(dimension)
+                    || !(1..=32).contains(&radius)
+                {
+                    return Err("invalid paint parameters".into());
+                }
+                let block = host
+                    .block_state_id(state_name)
+                    .ok_or("unknown or invalid block state")?;
+                let mut columns = Vec::new();
+                for z in -radius..=radius {
+                    for x in -radius..=radius {
+                        if x * x + z * z <= radius * radius {
+                            columns.push((center_x + x, center_z + z));
+                        }
+                    }
+                }
+                let heights =
+                    host.surface_heights(dimension, &columns, Heightmap::MotionBlockingNoLeaves)?;
+                let data = host.read_columns(
+                    dimension,
+                    &columns,
+                    Heightmap::MotionBlockingNoLeaves,
+                    (1, 1),
+                )?;
+                let mut runs = Vec::new();
+                let mut changes = Vec::new();
+                for (index, ((x, z), height)) in columns.into_iter().zip(heights).enumerate() {
+                    let Some(y) = height else { continue };
+                    let offset = index * 2;
+                    if data.blocks.len() < offset + 1 {
+                        return Err("incomplete surface read".into());
+                    }
+                    let state_index = data.blocks[offset] as usize;
+                    let before = *data
+                        .palette
+                        .get(state_index)
+                        .ok_or("invalid surface palette index")?;
+                    if before == block {
+                        continue;
+                    }
+                    changes.push(core::BlockChange {
+                        position: [x, y, z],
+                        before,
+                        after: block,
+                    });
+                    runs.push(BlockRun {
+                        x,
+                        z,
+                        y,
+                        height: 1,
+                        surface: None,
+                        block: 0,
+                        only: None,
+                    });
+                }
+                if runs.is_empty() {
+                    return Ok(0);
+                }
+                let changed = host.edit_blocks(
+                    dimension,
+                    &BlockEdit {
+                        palette: vec![block],
+                        filters: Vec::new(),
+                        runs,
+                    },
+                )?;
+                self.histories
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .entry((event.player, dimension.into()))
+                    .or_insert_with(|| core::EditHistory::with_limits(32, 1_048_576))
+                    .record(changes);
+                Ok(changed)
+            })();
+            match result {
+                Ok(changed) => event
+                    .replies
+                    .push(Text::literal(format!("Painted {changed} surface blocks"))),
+                Err(error) => event
+                    .replies
+                    .push(Text::literal(format!("Paint failed: {error}"))),
+            }
+            return mod_api::Flow::Cancel;
+        }
         let Some(args) = event.command.strip_prefix("axiom_horizon_elevate ") else {
             return mod_api::Flow::Continue;
         };
@@ -997,6 +1135,52 @@ impl Hooks for Mod {
                 }
             }
         }
+        if host.mod_screen() == Some(MOD_ID) && editor.active_tool == core::ActiveTool::Painter {
+            if let Some((_, hit)) = host.view_hit() {
+                let radius = *self.radius.lock().unwrap_or_else(|p| p.into_inner()) as i32;
+                let mut columns = Vec::new();
+                for z in -radius..=radius {
+                    for x in -radius..=radius {
+                        if x * x + z * z <= radius * radius {
+                            columns.push((hit.block_x + x, hit.block_z + z));
+                        }
+                    }
+                }
+                if let Ok(heights) =
+                    host.client_surface_heights(&columns, Heightmap::MotionBlockingNoLeaves)
+                {
+                    let mut quads = Vec::new();
+                    for ((x, z), height) in columns.into_iter().zip(heights) {
+                        let Some(y) = height else { continue };
+                        let top = f64::from(y) + 1.01;
+                        let x0 = f64::from(x);
+                        let x1 = x0 + 1.0;
+                        let z0 = f64::from(z);
+                        let z1 = z0 + 1.0;
+                        quads.push(WorldQuad::new(
+                            [[x0, top, z0], [x0, top, z1], [x1, top, z1], [x1, top, z0]],
+                            0x5565D6FF,
+                            WorldDepth::Tested,
+                        ));
+                        for (from, to) in [
+                            ([x0, top, z0], [x0, top, z1]),
+                            ([x0, top, z1], [x1, top, z1]),
+                            ([x1, top, z1], [x1, top, z0]),
+                            ([x1, top, z0], [x0, top, z0]),
+                        ] {
+                            lines.push(WorldLine::new(
+                                from,
+                                to,
+                                0xFF65D6FF,
+                                2.0,
+                                WorldDepth::Tested,
+                            ));
+                        }
+                    }
+                    let _ = event.draw.quads(&quads);
+                }
+            }
+        }
         let Some(bounds) = editor.selection() else {
             let _ = event.draw.lines(&lines);
             return;
@@ -1182,6 +1366,29 @@ impl Hooks for Mod {
                                 button: event.button,
                                 block: [hit.block_x, hit.block_y, hit.block_z],
                             });
+                    }
+                }
+                core::ActiveTool::Painter if event.button == 0 => {
+                    if let Some((_, hit)) = host.view_hit() {
+                        let block_state = host
+                            .local_held_stack(Hand::Main)
+                            .and_then(|stack| host.item_block(stack.item()))
+                            .and_then(|block| host.block_state_default(block))
+                            .and_then(|state| host.block_state_string(state));
+                        if let Some(block_state) = block_state {
+                            let dimension = host
+                                .camera()
+                                .map(|camera| camera.dimension)
+                                .unwrap_or_else(|| "minecraft:overworld".into());
+                            self.pending_paints
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .push(PendingPaint {
+                                    dimension,
+                                    center: [hit.block_x, hit.block_z],
+                                    block_state,
+                                });
+                        }
                     }
                 }
                 core::ActiveTool::Selection => {

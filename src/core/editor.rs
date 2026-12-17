@@ -144,12 +144,7 @@ pub const TOOL_CATALOG: [ToolDefinition; 34] = [
         ToolCategory::Painting,
         false,
     ),
-    tool(
-        ActiveTool::Painter,
-        "Painter",
-        ToolCategory::Painting,
-        false,
-    ),
+    tool(ActiveTool::Painter, "Painter", ToolCategory::Painting, true),
     tool(ActiveTool::Path, "Path", ToolCategory::Utility, false),
     tool(ActiveTool::Rock, "Rock", ToolCategory::Terrain, false),
     tool(ActiveTool::Roughen, "Roughen", ToolCategory::Terrain, false),
