@@ -1,0 +1,13 @@
+id = "axiom_horizon"
+name = "Axiom Horizon"
+version = "0.1.0"
+description = "A Rust world editor for Horizon, beginning with a native editor shell and terrain tools."
+authors = []
+api = "0.2"
+side = "both"
+capabilities = []
+
+[native]
+game = "26.3"
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"
