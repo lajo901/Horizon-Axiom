@@ -8,7 +8,7 @@ The installed Axiom 5.5.0 JAR targets Minecraft 26.2 and declares all rights res
 
 ## Current state
 
-The native project lives in `axiom-horizon/` and is pinned to Horizon build `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` (game 26.3). The pinned SDK is cached locally under `axiom-horizon/.horizon/sdk/` and is ignored by Git.
+The repository root is the native project, pinned to Horizon build `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` (game 26.3). The pinned SDK is cached locally under `.horizon/sdk/` and is ignored by Git.
 
 ### Implemented
 
@@ -51,7 +51,8 @@ The native project lives in `axiom-horizon/` and is pinned to Horizon build `7ec
 
 - Read the linked project conversation and recovered the agreed editor direction and first-tool priorities.
 - Confirmed the Horizon mod guide requires a Rust native or WebAssembly mod; Fabric JAR files cannot run directly in Horizon.
-- Created `axiom-horizon/` with `cargo horizon-mod new`, pinned to the installed build commit, and fetched that build's SDK.
+- Created the native mod package with `cargo horizon-mod new`, pinned to the installed build commit, and fetched that build's SDK.
+- Moved the mod manifest and source files to the repository root so Horizon Launcher can install this repository directly.
 - Replaced the generated greeting hook with an editor key binding, screen panel, block selection input and outline, and independent core modules.
 - Implemented a first working Raise/Lower terrain brush using server-side surface reads and bulk block edits; edits are limited to loaded columns.
 - Added a two-sidebar editor, detached observer camera, survival-safe player return, server-validated editor sessions, and a live colored surface-footprint preview.

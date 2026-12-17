@@ -8,9 +8,10 @@ See [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) for the current feature inventory, 
 
 ## Project layout
 
-- [`axiom-horizon/`](axiom-horizon/) contains the Horizon native mod.
-- `axiom-horizon/src/core/` contains game-independent editor and terrain algorithms.
-- `axiom-horizon/src/ui.rs` draws the in-game editor panel.
-- `axiom-horizon/src/lib.rs` connects Horizon hooks to the editor state.
+The repository root is the Horizon native mod package (`horizon-mod.toml`, `Cargo.toml`, `src/`, `assets/`). Keeping the manifest at the root lets Horizon Launcher install the mod directly from this GitHub repository.
 
-The SDK cache in `axiom-horizon/.horizon/sdk/` is generated locally and is excluded from version control. A fresh checkout can fetch the pinned SDK by running a `cargo horizon-mod` command in `axiom-horizon/`.
+- `src/core/` contains game-independent editor and terrain algorithms.
+- `src/ui.rs` draws the in-game editor panels.
+- `src/lib.rs` connects Horizon hooks to the editor state.
+
+The SDK cache in `.horizon/sdk/` is generated locally and is excluded from version control. A fresh checkout can fetch the pinned SDK by running a `cargo horizon-mod` command in the repository root.
