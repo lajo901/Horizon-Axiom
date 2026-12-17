@@ -10,6 +10,7 @@ const TEXT: u32 = 0xFFE0E7ED;
 pub struct PanelState {
     pub selected_tab: u8,
     pub collapsed: u8,
+    pub elevation_menu_open: bool,
 }
 
 impl PanelState {
@@ -32,7 +33,7 @@ pub fn draw_editor(
     draw: &mut dyn DrawContext,
     active: ActiveTool,
     radius: u32,
-    lower: bool,
+    mode: crate::core::ElevationMode,
     sizes: Option<(f32, f32)>,
     panel_state: PanelState,
     target: Option<[i32; 3]>,
@@ -89,16 +90,9 @@ pub fn draw_editor(
         draw.text("Mode", [12.0, options_y + 67.0], 0xFFAAB7C3, false);
         draw.fill([8.0, options_y + 84.0, left_w - 16.0, 30.0], WIDGET);
         draw.text(
-            if lower { "Lower  v" } else { "Raise  v" },
+            &format!("{}  v", mode.label()),
             [18.0, options_y + 93.0],
             TEXT,
-            false,
-        );
-    } else if active != ActiveTool::Selection {
-        draw.text(
-            "Tool work is pending",
-            [12.0, options_y + 68.0],
-            0xFFFFC76A,
             false,
         );
         draw.text("Brush Radius", [12.0, options_y + 126.0], 0xFFAAB7C3, false);
@@ -114,9 +108,53 @@ pub fn draw_editor(
             );
         }
         draw.text(
-            "LMB Raise   RMB Lower",
+            &format!("LMB {}   RMB Lower", mode.label()),
             [12.0, options_y + 186.0],
             TEXT,
+            false,
+        );
+        if panel_state.elevation_menu_open {
+            let choices = [
+                crate::core::ElevationMode::Raise,
+                crate::core::ElevationMode::Lower,
+                crate::core::ElevationMode::Flatten,
+                crate::core::ElevationMode::FlattenUp,
+                crate::core::ElevationMode::FlattenDown,
+            ];
+            draw.fill([8.0, options_y + 114.0, left_w - 16.0, 105.0], 0xFF20272F);
+            for (index, choice) in choices.into_iter().enumerate() {
+                let row_y = options_y + 114.0 + index as f32 * 21.0;
+                if choice == mode {
+                    draw.fill([10.0, row_y, left_w - 20.0, 21.0], 0xFF3979B9);
+                }
+                draw.text(choice.label(), [18.0, row_y + 5.0], TEXT, false);
+            }
+        }
+    } else if active == ActiveTool::Selection {
+        draw.text("Select two corners", [12.0, options_y + 68.0], TEXT, true);
+        draw.text(
+            "LMB first corner",
+            [12.0, options_y + 100.0],
+            0xFFAAB7C3,
+            false,
+        );
+        draw.text(
+            "RMB opposite corner",
+            [12.0, options_y + 122.0],
+            0xFFAAB7C3,
+            false,
+        );
+        draw.text(
+            "F  Fill with held block",
+            [12.0, options_y + 158.0],
+            0xFF65DCA4,
+            false,
+        );
+    } else {
+        draw.text(
+            "Tool work is pending",
+            [12.0, options_y + 68.0],
+            0xFFFFC76A,
             false,
         );
     }
@@ -249,12 +287,13 @@ fn draw_section_content(
         }
         3 => {
             draw.text(
-                "History is not being saved",
+                "Fill Selection edits",
                 [x + 10.0, y + 8.0],
                 0xFFB8C7D8,
                 false,
             );
-            draw.text("(1) Elevation Tool", [x + 10.0, y + 29.0], TEXT, false);
+            draw.text("Ctrl+Z Undo", [x + 10.0, y + 29.0], TEXT, false);
+            draw.text("Ctrl+Y Redo", [x + 10.0, y + 47.0], TEXT, false);
         }
         4 => {
             for (i, label) in ["Time", "Weather", "Player", "Blocks"].iter().enumerate() {
@@ -378,6 +417,7 @@ pub fn tool_at(
     width: f32,
     radius: u32,
     sizes: Option<(f32, f32)>,
+    panel_state: PanelState,
 ) -> Option<UiAction> {
     let (left_w, _) = sizes.unwrap_or_else(|| panel_widths(width));
     let cell = ((left_w - 20.0) / 6.0 - 2.0).min(28.0);
@@ -395,10 +435,24 @@ pub fn tool_at(
             return Some(UiAction::Tool(TOOL_CATALOG[index].id));
         }
     }
-    let options_y = 56.0 + 6.0 * (cell + 2.0) + 10.0 + 24.0;
+    let options_y = 56.0 + 6.0 * (cell + 2.0) + 10.0;
     if active == ActiveTool::Elevation && (options_y + 84.0..options_y + 114.0).contains(&mouse[1])
     {
-        return Some(UiAction::Mode);
+        return Some(UiAction::ToggleElevationMenu);
+    }
+    if active == ActiveTool::Elevation
+        && panel_state.elevation_menu_open
+        && (options_y + 114.0..options_y + 219.0).contains(&mouse[1])
+    {
+        let index = ((mouse[1] - options_y - 114.0) / 21.0).floor() as usize;
+        let choices = [
+            crate::core::ElevationMode::Raise,
+            crate::core::ElevationMode::Lower,
+            crate::core::ElevationMode::Flatten,
+            crate::core::ElevationMode::FlattenUp,
+            crate::core::ElevationMode::FlattenDown,
+        ];
+        return choices.get(index).copied().map(UiAction::SetElevationMode);
     }
     if active == ActiveTool::Elevation && (options_y + 144.0..options_y + 174.0).contains(&mouse[1])
     {
@@ -453,7 +507,8 @@ pub fn right_action(
 pub enum UiAction {
     Tool(ActiveTool),
     Radius(i32),
-    Mode,
+    ToggleElevationMenu,
+    SetElevationMode(crate::core::ElevationMode),
     RightTab(u8),
     ToggleSection(u8),
 }

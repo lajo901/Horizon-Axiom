@@ -10,6 +10,39 @@ pub enum ElevationMode {
     FlattenDown,
 }
 
+impl ElevationMode {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Raise => "Raise",
+            Self::Lower => "Lower",
+            Self::Flatten => "Flatten",
+            Self::FlattenUp => "Flatten Up",
+            Self::FlattenDown => "Flatten Down",
+        }
+    }
+
+    pub const fn command_name(self) -> &'static str {
+        match self {
+            Self::Raise => "raise",
+            Self::Lower => "lower",
+            Self::Flatten => "flatten",
+            Self::FlattenUp => "flatten_up",
+            Self::FlattenDown => "flatten_down",
+        }
+    }
+
+    pub fn from_command_name(value: &str) -> Option<Self> {
+        match value {
+            "raise" => Some(Self::Raise),
+            "lower" => Some(Self::Lower),
+            "flatten" => Some(Self::Flatten),
+            "flatten_up" => Some(Self::FlattenUp),
+            "flatten_down" => Some(Self::FlattenDown),
+            _ => None,
+        }
+    }
+}
+
 pub fn apply_elevation(
     mode: ElevationMode,
     current_y: i32,

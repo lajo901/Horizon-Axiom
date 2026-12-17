@@ -2,13 +2,16 @@ pub mod core;
 mod ui;
 
 use mod_api::{
-    self, BlockEdit, BlockRun, CameraPoseEvent, ClientHost, ClientTickPostEvent, Heightmap, Hooks,
-    KeyConflictContext, KeyRegistration, MouseButtonPreEvent, PlayerCommandEvent,
+    self, BlockEdit, BlockRun, CameraPoseEvent, ClientHost, ClientTickPostEvent, Hand, Heightmap,
+    Hooks, KeyConflictContext, KeyRegistration, MouseButtonPreEvent, PlayerCommandEvent,
     PlayerLoggedOutEvent, Registrar, RegistrationContext, RenderLevelStage, RenderLevelStageEvent,
     ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent, ScreenMouseButtonPressedPreEvent,
     ScreenRenderPostEvent, ServerHost, Text, WorldDepth, WorldLine, WorldQuad,
 };
-use std::{collections::HashSet, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Mutex,
+};
 
 const MOD_ID: &str = "axiom_horizon";
 const OPEN_EDITOR: &str = "open_editor";
@@ -17,11 +20,14 @@ const OPEN_EDITOR_RIGHT_SHIFT: &str = "open_editor_right_shift";
 struct Mod {
     editor: Mutex<core::EditorState>,
     radius: Mutex<u32>,
-    lower: Mutex<bool>,
+    elevation_mode: Mutex<core::ElevationMode>,
     camera: Mutex<Option<EditorCamera>>,
     sessions: Mutex<HashSet<u128>>,
     movement_keys: Mutex<HashSet<&'static str>>,
-    pending_clicks: Mutex<Vec<i32>>,
+    pending_edits: Mutex<Vec<PendingElevation>>,
+    pending_fills: Mutex<Vec<PendingFill>>,
+    pending_history: Mutex<Vec<HistoryAction>>,
+    histories: Mutex<HashMap<(u128, String), core::EditHistory<mod_api::BlockState>>>,
     panel_widths: Mutex<Option<(f32, f32)>>,
     resize_drag: Mutex<Option<bool>>,
     panel_state: Mutex<ui::PanelState>,
@@ -35,16 +41,38 @@ struct EditorCamera {
     pitch: f32,
 }
 
+#[derive(Clone, Copy)]
+struct PendingElevation {
+    button: i32,
+    block: [i32; 3],
+}
+
+#[derive(Clone)]
+struct PendingFill {
+    dimension: String,
+    bounds: core::SelectionBounds,
+    block_state: String,
+}
+
+#[derive(Clone, Copy)]
+enum HistoryAction {
+    Undo,
+    Redo,
+}
+
 impl Default for Mod {
     fn default() -> Self {
         Self {
             editor: Mutex::default(),
             radius: Mutex::new(4),
-            lower: Mutex::new(false),
+            elevation_mode: Mutex::new(core::ElevationMode::Raise),
             camera: Mutex::new(None),
             sessions: Mutex::new(HashSet::new()),
             movement_keys: Mutex::new(HashSet::new()),
-            pending_clicks: Mutex::new(Vec::new()),
+            pending_edits: Mutex::new(Vec::new()),
+            pending_fills: Mutex::new(Vec::new()),
+            pending_history: Mutex::new(Vec::new()),
+            histories: Mutex::new(HashMap::new()),
             panel_widths: Mutex::new(None),
             resize_drag: Mutex::new(None),
             panel_state: Mutex::new(ui::PanelState::default()),
@@ -101,30 +129,82 @@ impl Hooks for Mod {
                 .unwrap_or_else(|p| p.into_inner())
                 .as_mut()
             {
-                for button in self
-                    .pending_clicks
+                for pending in self
+                    .pending_edits
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .drain(..)
                 {
-                    if let Some((_, hit)) = host.view_hit() {
-                        let dimension = host
-                            .camera()
-                            .map(|c| c.dimension)
-                            .unwrap_or_else(|| "minecraft:overworld".into());
-                        let radius = *self.radius.lock().unwrap_or_else(|p| p.into_inner());
-                        let lower = button == 1;
-                        *self.lower.lock().unwrap_or_else(|p| p.into_inner()) = lower;
-                        let mode = if lower { "lower" } else { "raise" };
-                        let command = format!(
-                            "/axiom_horizon_elevate {} {} {} {} {}",
-                            dimension, hit.block_x, hit.block_z, radius, mode
-                        );
-                        if let Err(error) = host.send_chat(&command) {
-                            let _ = host.show_action_bar(Text::literal(format!(
-                                "Elevation failed: {error}"
-                            )));
-                        }
+                    let dimension = host
+                        .camera()
+                        .map(|c| c.dimension)
+                        .unwrap_or_else(|| "minecraft:overworld".into());
+                    let radius = *self.radius.lock().unwrap_or_else(|p| p.into_inner());
+                    let selected_mode = *self
+                        .elevation_mode
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    let mode = if pending.button == 1 {
+                        core::ElevationMode::Lower
+                    } else {
+                        selected_mode
+                    };
+                    let command = format!(
+                        "/axiom_horizon_elevate {} {} {} {} {} {}",
+                        dimension,
+                        pending.block[0],
+                        pending.block[2],
+                        pending.block[1] + 1,
+                        radius,
+                        mode.command_name()
+                    );
+                    if let Err(error) = host.send_chat(&command) {
+                        let _ = host
+                            .show_action_bar(Text::literal(format!("Elevation failed: {error}")));
+                    }
+                }
+                for action in self
+                    .pending_history
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .drain(..)
+                {
+                    let Some(dimension) = host.camera().map(|camera| camera.dimension) else {
+                        continue;
+                    };
+                    let action = match action {
+                        HistoryAction::Undo => "undo",
+                        HistoryAction::Redo => "redo",
+                    };
+                    if let Err(error) =
+                        host.send_chat(&format!("/axiom_horizon_history {action} {dimension}"))
+                    {
+                        let _ = host.show_action_bar(Text::literal(format!(
+                            "History action failed: {error}"
+                        )));
+                    }
+                }
+                for pending in self
+                    .pending_fills
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .drain(..)
+                {
+                    let bounds = pending.bounds;
+                    let command = format!(
+                        "/axiom_horizon_fill {} {} {} {} {} {} {} {}",
+                        pending.dimension,
+                        bounds.min.x,
+                        bounds.min.y,
+                        bounds.min.z,
+                        bounds.max.x,
+                        bounds.max.y,
+                        bounds.max.z,
+                        pending.block_state
+                    );
+                    if let Err(error) = host.send_chat(&command) {
+                        let _ =
+                            host.show_action_bar(Text::literal(format!("Fill failed: {error}")));
                     }
                 }
                 let movement = self.movement_keys.lock().unwrap_or_else(|p| p.into_inner());
@@ -243,6 +323,57 @@ impl Hooks for Mod {
                     .unwrap_or_else(|p| p.into_inner())
                     .insert(key);
             }
+            event.cancelled = true;
+            return mod_api::Flow::Cancel;
+        }
+        if host.mod_screen() == Some(MOD_ID)
+            && event.modifiers & 2 != 0
+            && !event.repeat
+            && matches!(event.key, "key.keyboard.z" | "key.keyboard.y")
+        {
+            self.pending_history
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(if event.key == "key.keyboard.z" {
+                    HistoryAction::Undo
+                } else {
+                    HistoryAction::Redo
+                });
+            event.cancelled = true;
+            return mod_api::Flow::Cancel;
+        }
+        if host.mod_screen() == Some(MOD_ID) && event.key == "key.keyboard.f" && !event.repeat {
+            let editor = self.editor.lock().unwrap_or_else(|p| p.into_inner());
+            if editor.active_tool != core::ActiveTool::Selection {
+                return mod_api::Flow::Continue;
+            }
+            let bounds = editor.selection();
+            drop(editor);
+            let Some(bounds) = bounds else {
+                event.cancelled = true;
+                return mod_api::Flow::Cancel;
+            };
+            let block_state = host
+                .local_held_stack(Hand::Main)
+                .and_then(|stack| host.item_block(stack.item()))
+                .and_then(|block| host.block_state_default(block))
+                .and_then(|state| host.block_state_string(state));
+            let Some(block_state) = block_state else {
+                event.cancelled = true;
+                return mod_api::Flow::Cancel;
+            };
+            let dimension = host
+                .camera()
+                .map(|camera| camera.dimension)
+                .unwrap_or_else(|| "minecraft:overworld".into());
+            self.pending_fills
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(PendingFill {
+                    dimension,
+                    bounds,
+                    block_state,
+                });
             event.cancelled = true;
             return mod_api::Flow::Cancel;
         }
@@ -438,6 +569,200 @@ impl Hooks for Mod {
             }
             return mod_api::Flow::Cancel;
         }
+        if let Some(args) = event.command.strip_prefix("axiom_horizon_fill ") {
+            event.cancelled = true;
+            if !self
+                .sessions
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains(&event.player)
+            {
+                event.replies.push(Text::literal(
+                    "Open the Axiom Horizon editor before editing",
+                ));
+                return mod_api::Flow::Cancel;
+            }
+            let result = (|| -> Result<u64, String> {
+                let mut fields = args.split_whitespace();
+                let dimension = fields.next().ok_or("missing dimension")?;
+                let min = core::BlockPos::new(
+                    parse_fill_coord(fields.next(), "min x")?,
+                    parse_fill_coord(fields.next(), "min y")?,
+                    parse_fill_coord(fields.next(), "min z")?,
+                );
+                let max = core::BlockPos::new(
+                    parse_fill_coord(fields.next(), "max x")?,
+                    parse_fill_coord(fields.next(), "max y")?,
+                    parse_fill_coord(fields.next(), "max z")?,
+                );
+                let state_name = fields.next().ok_or("missing block state")?;
+                if fields.next().is_some() || !valid_dimension_id(dimension) {
+                    return Err("invalid fill parameters".into());
+                }
+                let bounds = core::SelectionBounds { min, max };
+                let volume = bounds
+                    .volume()
+                    .ok_or("selection corners are in the wrong order")?;
+                if volume > 1_048_576 {
+                    return Err("selection exceeds the 1,048,576 block limit".into());
+                }
+                let size_x = i64::from(max.x) - i64::from(min.x) + 1;
+                let size_z = i64::from(max.z) - i64::from(min.z) + 1;
+                let columns = size_x
+                    .checked_mul(size_z)
+                    .ok_or("selection dimensions overflow")?;
+                if columns > 65_536 {
+                    return Err("selection exceeds the 65,536 column limit".into());
+                }
+                let block = host
+                    .block_state_id(state_name)
+                    .ok_or("unknown or invalid block state")?;
+                let height = u32::try_from(i64::from(max.y) - i64::from(min.y) + 1)
+                    .map_err(|_| "invalid selection height")?;
+                let level = host
+                    .level(dimension)
+                    .ok_or("the selected dimension is not loaded")?;
+                let mut changes = Vec::with_capacity(volume as usize);
+                for y in min.y..=max.y {
+                    for z in min.z..=max.z {
+                        for x in min.x..=max.x {
+                            let before = level
+                                .block_state(host, [x, y, z])
+                                .ok_or("selection includes an unloaded or out-of-world block")?;
+                            if before != block {
+                                changes.push(core::BlockChange {
+                                    position: [x, y, z],
+                                    before,
+                                    after: block,
+                                });
+                            }
+                        }
+                    }
+                }
+                if changes.is_empty() {
+                    return Ok(0);
+                }
+                let mut runs = Vec::with_capacity(columns as usize);
+                for z in min.z..=max.z {
+                    for x in min.x..=max.x {
+                        runs.push(BlockRun {
+                            x,
+                            z,
+                            y: min.y,
+                            height,
+                            surface: None,
+                            block: 0,
+                            only: None,
+                        });
+                    }
+                }
+                let changed = host.edit_blocks(
+                    dimension,
+                    &BlockEdit {
+                        palette: vec![block],
+                        filters: Vec::new(),
+                        runs,
+                    },
+                )?;
+                self.histories
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .entry((event.player, dimension.into()))
+                    .or_insert_with(|| core::EditHistory::with_limits(32, 1_048_576))
+                    .record(changes);
+                Ok(changed)
+            })();
+            match result {
+                Ok(changed) => event.replies.push(Text::literal(format!(
+                    "Filled selection: {changed} blocks changed"
+                ))),
+                Err(error) => event
+                    .replies
+                    .push(Text::literal(format!("Fill failed: {error}"))),
+            }
+            return mod_api::Flow::Cancel;
+        }
+        if let Some(args) = event.command.strip_prefix("axiom_horizon_history ") {
+            event.cancelled = true;
+            if !self
+                .sessions
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains(&event.player)
+            {
+                event.replies.push(Text::literal(
+                    "Open the Axiom Horizon editor before editing",
+                ));
+                return mod_api::Flow::Cancel;
+            }
+            let result = (|| -> Result<u64, String> {
+                let mut fields = args.split_whitespace();
+                let action = fields.next().ok_or("missing history action")?;
+                let dimension = fields.next().ok_or("missing dimension")?;
+                if fields.next().is_some() || !valid_dimension_id(dimension) {
+                    return Err("invalid history parameters".into());
+                }
+                let player = host.player(event.player).ok_or("player is unavailable")?;
+                let player_dimension = player
+                    .dimension(host)
+                    .ok_or("player dimension is unavailable")?
+                    .to_string();
+                if player_dimension != dimension {
+                    return Err("history only applies in the current dimension".into());
+                }
+                let key = (event.player, dimension.to_string());
+                let (changes, undoing) = {
+                    let histories = self.histories.lock().unwrap_or_else(|p| p.into_inner());
+                    let history = histories
+                        .get(&key)
+                        .ok_or("no editor history in this dimension")?;
+                    match action {
+                        "undo" => (history.next_undo().ok_or("nothing to undo")?.to_vec(), true),
+                        "redo" => (
+                            history.next_redo().ok_or("nothing to redo")?.to_vec(),
+                            false,
+                        ),
+                        _ => return Err("invalid history action".into()),
+                    }
+                };
+                let level = host.level(dimension).ok_or("dimension is not loaded")?;
+                for change in &changes {
+                    let pos = change.position;
+                    let expected = if undoing { change.after } else { change.before };
+                    if level.block_state(host, pos) != Some(expected) {
+                        return Err(
+                            "a block changed since this edit; history was left intact".into()
+                        );
+                    }
+                }
+                let edit = history_edit(&changes, undoing);
+                let changed = host.edit_blocks(dimension, &edit)?;
+                if changed != changes.len() as u64 {
+                    return Err("not all history blocks were changed".into());
+                }
+                let mut histories = self.histories.lock().unwrap_or_else(|p| p.into_inner());
+                let history = histories.get_mut(&key).ok_or("history expired")?;
+                match action {
+                    "undo" => {
+                        history.undo().ok_or("nothing to undo")?;
+                    }
+                    "redo" => {
+                        history.redo().ok_or("nothing to redo")?;
+                    }
+                    _ => unreachable!(),
+                }
+                Ok(changed)
+            })();
+            match result {
+                Ok(changed) => event.replies.push(Text::literal(format!(
+                    "History applied to {changed} blocks"
+                ))),
+                Err(error) => event
+                    .replies
+                    .push(Text::literal(format!("History failed: {error}"))),
+            }
+            return mod_api::Flow::Cancel;
+        }
         let Some(args) = event.command.strip_prefix("axiom_horizon_elevate ") else {
             return mod_api::Flow::Continue;
         };
@@ -466,16 +791,20 @@ impl Hooks for Mod {
                 .ok_or("missing z")?
                 .parse()
                 .map_err(|_| "invalid z")?;
+            let target_y: i32 = fields
+                .next()
+                .ok_or("missing target height")?
+                .parse()
+                .map_err(|_| "invalid target height")?;
             let radius: i32 = fields
                 .next()
                 .ok_or("missing radius")?
                 .parse()
                 .map_err(|_| "invalid radius")?;
             let mode = fields.next().ok_or("missing mode")?;
-            if fields.next().is_some()
-                || !(1..=32).contains(&radius)
-                || !matches!(mode, "raise" | "lower")
-            {
+            let elevation_mode =
+                core::ElevationMode::from_command_name(mode).ok_or("invalid elevation mode")?;
+            if fields.next().is_some() || !(1..=32).contains(&radius) {
                 return Err("invalid elevation parameters".into());
             }
             let mut columns = Vec::new();
@@ -501,28 +830,23 @@ impl Hooks for Mod {
                 let dx = x - center_x;
                 let dz = z - center_z;
                 let distance = ((dx * dx + dz * dz) as f32).sqrt();
-                let elevation_mode = if mode == "raise" {
-                    core::ElevationMode::Raise
-                } else {
-                    core::ElevationMode::Lower
-                };
-                if core::apply_elevation(
+                let next_height = core::apply_elevation(
                     elevation_mode,
                     height,
-                    height,
+                    target_y,
                     1.0,
                     distance,
                     radius as f32,
                     core::Falloff::Smooth,
-                ) == height
-                {
+                );
+                if next_height == height {
                     continue;
                 }
                 let offset = index * 2;
                 if data.blocks.len() < offset + 2 {
                     return Err("incomplete surface read".into());
                 }
-                let (y, state_index) = if mode == "raise" {
+                let (y, state_index) = if next_height > height {
                     (height, data.blocks[offset] as usize)
                 } else {
                     (height - 1, data.blocks[offset + 1] as usize)
@@ -572,6 +896,10 @@ impl Hooks for Mod {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&event.player);
+        self.histories
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|(player, _), _| *player != event.player);
     }
 
     fn render_level_stage(&self, host: &dyn ClientHost, event: &mut RenderLevelStageEvent<'_>) {
@@ -598,31 +926,30 @@ impl Hooks for Mod {
                 if let Ok(heights) =
                     host.client_surface_heights(&columns, Heightmap::MotionBlockingNoLeaves)
                 {
-                    let lower = *self.lower.lock().unwrap_or_else(|p| p.into_inner());
-                    let mode = if lower {
-                        core::ElevationMode::Lower
-                    } else {
-                        core::ElevationMode::Raise
-                    };
+                    let mode = *self
+                        .elevation_mode
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    let target_y = hit.block_y.saturating_add(1);
                     let mut quads = Vec::new();
                     for ((x, z), h) in columns.into_iter().zip(heights) {
                         if let Some(y) = h {
                             let dx = x - hit.block_x;
                             let dz = z - hit.block_z;
                             let distance = ((dx * dx + dz * dz) as f32).sqrt();
-                            if core::apply_elevation(
+                            let next_height = core::apply_elevation(
                                 mode,
                                 y,
-                                y,
+                                target_y,
                                 1.0,
                                 distance,
                                 radius as f32,
                                 core::Falloff::Smooth,
-                            ) == y
-                            {
+                            );
+                            if next_height == y {
                                 continue;
                             }
-                            let bottom = if lower {
+                            let bottom = if next_height < y {
                                 f64::from(y - 1)
                             } else {
                                 f64::from(y)
@@ -632,8 +959,11 @@ impl Hooks for Mod {
                             let x1 = x0 + 1.0;
                             let z0 = f64::from(z);
                             let z1 = z0 + 1.0;
-                            let color = if lower { 0xFFFF766E } else { 0xFF60E8A5 };
-                            let fill = if lower { 0x55FF554D } else { 0x5560E8A5 };
+                            let (color, fill) = match mode {
+                                core::ElevationMode::Lower => (0xFFFF766E, 0x55FF554D),
+                                core::ElevationMode::Raise => (0xFF60E8A5, 0x5560E8A5),
+                                _ => (0xFF72B7FF, 0x5572B7FF),
+                            };
                             quads.push(WorldQuad::new(
                                 [[x0, top, z0], [x0, top, z1], [x1, top, z1], [x1, top, z0]],
                                 fill,
@@ -739,7 +1069,10 @@ impl Hooks for Mod {
             event.draw,
             editor.active_tool,
             *self.radius.lock().unwrap_or_else(|p| p.into_inner()),
-            *self.lower.lock().unwrap_or_else(|p| p.into_inner()),
+            *self
+                .elevation_mode
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()),
             *self.panel_widths.lock().unwrap_or_else(|p| p.into_inner()),
             *self.panel_state.lock().unwrap_or_else(|p| p.into_inner()),
             target,
@@ -788,6 +1121,7 @@ impl Hooks for Mod {
                             rect[2],
                             *self.radius.lock().unwrap_or_else(|p| p.into_inner()),
                             Some((left_width, right_width)),
+                            panel_state,
                         )
                     });
             if let Some(action) = action {
@@ -801,9 +1135,19 @@ impl Hooks for Mod {
                             ((*radius as i32 + delta).clamp(1, 32)) as u32
                         };
                     }
-                    ui::UiAction::Mode => {
-                        let mut lower = self.lower.lock().unwrap_or_else(|p| p.into_inner());
-                        *lower = !*lower;
+                    ui::UiAction::ToggleElevationMenu => {
+                        let mut panel = self.panel_state.lock().unwrap_or_else(|p| p.into_inner());
+                        panel.elevation_menu_open = !panel.elevation_menu_open;
+                    }
+                    ui::UiAction::SetElevationMode(mode) => {
+                        *self
+                            .elevation_mode
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner()) = mode;
+                        self.panel_state
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .elevation_menu_open = false;
                     }
                     ui::UiAction::RightTab(tab) => {
                         self.panel_state
@@ -829,11 +1173,17 @@ impl Hooks for Mod {
         }
         if event.button == 0 || event.button == 1 {
             match editor.active_tool {
-                core::ActiveTool::Elevation => self
-                    .pending_clicks
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .push(event.button),
+                core::ActiveTool::Elevation => {
+                    if let Some((_, hit)) = host.view_hit() {
+                        self.pending_edits
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .push(PendingElevation {
+                                button: event.button,
+                                block: [hit.block_x, hit.block_y, hit.block_z],
+                            });
+                    }
+                }
                 core::ActiveTool::Selection => {
                     if let Some((_, hit)) = host.view_hit() {
                         let pos = core::BlockPos::new(hit.block_x, hit.block_y, hit.block_z);
@@ -863,4 +1213,59 @@ fn movement_key(key: &str) -> Option<&'static str> {
         "key.keyboard.left.control" => Some("key.keyboard.left.control"),
         _ => None,
     }
+}
+
+fn history_edit(changes: &[core::BlockChange<mod_api::BlockState>], undoing: bool) -> BlockEdit {
+    let mut palette = Vec::new();
+    let mut palette_indices = HashMap::new();
+    let mut runs = Vec::with_capacity(changes.len());
+    for change in changes {
+        let state = if undoing { change.before } else { change.after };
+        let block = *palette_indices.entry(state).or_insert_with(|| {
+            palette.push(state);
+            (palette.len() - 1) as u32
+        });
+        runs.push(BlockRun {
+            x: change.position[0],
+            z: change.position[2],
+            y: change.position[1],
+            height: 1,
+            surface: None,
+            block,
+            only: None,
+        });
+    }
+    BlockEdit {
+        palette,
+        filters: Vec::new(),
+        runs,
+    }
+}
+
+fn parse_fill_coord(value: Option<&str>, label: &str) -> Result<i32, String> {
+    let value = value.ok_or_else(|| format!("missing {label}"))?;
+    let coordinate = value
+        .parse::<i32>()
+        .map_err(|_| format!("invalid {label}"))?;
+    if !(-30_000_000..=30_000_000).contains(&coordinate) {
+        return Err(format!("{label} is outside the supported world bounds"));
+    }
+    if label.ends_with('y') && !(-2_048..=4_096).contains(&coordinate) {
+        return Err(format!("{label} is outside the supported build height"));
+    }
+    Ok(coordinate)
+}
+
+fn valid_dimension_id(value: &str) -> bool {
+    let Some((namespace, path)) = value.split_once(':') else {
+        return false;
+    };
+    !namespace.is_empty()
+        && !path.is_empty()
+        && namespace.chars().all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-' || c == '.'
+        })
+        && path.chars().all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.' | '/')
+        })
 }
