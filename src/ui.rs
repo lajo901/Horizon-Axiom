@@ -496,12 +496,16 @@ pub fn tool_at(
         }
     }
     let options_y = 56.0 + 6.0 * (cell + 2.0) + 10.0;
-    if active == ActiveTool::Elevation && (options_y + 84.0..options_y + 114.0).contains(&mouse[1])
+    let in_left_panel_control = (8.0..left_w - 8.0).contains(&mouse[0]);
+    if active == ActiveTool::Elevation
+        && in_left_panel_control
+        && (options_y + 84.0..options_y + 114.0).contains(&mouse[1])
     {
         return Some(UiAction::ToggleElevationMenu);
     }
     if active == ActiveTool::Elevation
         && panel_state.elevation_menu_open
+        && in_left_panel_control
         && (options_y + 114.0..options_y + 219.0).contains(&mouse[1])
     {
         let index = ((mouse[1] - options_y - 114.0) / 21.0).floor() as usize;

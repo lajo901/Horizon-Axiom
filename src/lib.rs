@@ -725,7 +725,7 @@ impl Hooks for Mod {
                 .as_mut()
             {
                 camera.yaw -= event.delta[0] * 0.45;
-                camera.pitch = (camera.pitch + event.delta[1] * 0.45).clamp(-89.0, 89.0);
+                camera.pitch = (camera.pitch - event.delta[1] * 0.45).clamp(-89.0, 89.0);
             }
             event.cancelled = true;
             return mod_api::Flow::Cancel;

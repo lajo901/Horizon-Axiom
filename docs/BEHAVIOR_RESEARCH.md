@@ -77,6 +77,8 @@ This log records behavior established from the Rust source and the pinned Horizo
 - **Source-confirmed:** Selection corners are set by consecutive LMB presses; the third press starts over. Enter or keypad Enter confirms it. Pressing Enter again clears the active selection. Backspace cancels and clears it without editing blocks. F queues Fill only for a confirmed selection, then the client tick sends the command to the server.
 - **Source-confirmed:** Repeating Enter while a selection is confirmed clears it. Fill uses the main-hand block's default state when available; an empty/non-block hand falls back to `minecraft:air`.
 - **Source-confirmed:** Camera strafe uses the screen-right basis: at yaw 0, D moves toward negative X and A toward positive X. RMB drag rotates the camera; MMB is unused.
+- **Source-confirmed:** Vertical camera look is inverted relative to the prior implementation: dragging RMB upward increases pitch and dragging downward decreases it. Elevation dropdown clicks are accepted only inside the dropdown control and its popup bounds.
+- **SDK limitation:** The pinned client API can open/close a mod screen or close the current screen, but cannot open the vanilla pause screen over a mod screen. Escape remains captured to preserve the editor and Right Shift toggle until Horizon exposes a screen-stack/open-pause API.
 
 ## Brush Engine and SelectionSet
 
