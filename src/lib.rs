@@ -34,6 +34,102 @@ struct Mod {
     panel_state: Mutex<ui::PanelState>,
 }
 
+struct HorizonOperationWorld<'a> {
+    host: &'a mut dyn ServerHost,
+    dimension: String,
+    level: mod_api::LevelRef,
+}
+
+impl<'a> HorizonOperationWorld<'a> {
+    fn new(host: &'a mut dyn ServerHost, dimension: &str) -> Result<Self, String> {
+        let level = host
+            .level(dimension)
+            .ok_or("the selected dimension is not loaded")?;
+        Ok(Self {
+            host,
+            dimension: dimension.to_owned(),
+            level,
+        })
+    }
+}
+
+impl core::OperationWorld<mod_api::BlockState> for HorizonOperationWorld<'_> {
+    fn in_world_bounds(
+        &mut self,
+        world: &core::WorldIdentity,
+        position: [i32; 3],
+    ) -> Result<Option<bool>, String> {
+        if world.dimension() != self.dimension {
+            return Err("operation dimension does not match the validated world".into());
+        }
+        Ok(self.level.in_world_bounds(self.host, position))
+    }
+
+    fn read_block(
+        &mut self,
+        world: &core::WorldIdentity,
+        position: [i32; 3],
+    ) -> Result<Option<mod_api::BlockState>, String> {
+        if world.dimension() != self.dimension {
+            return Err("operation dimension does not match the validated world".into());
+        }
+        Ok(self.level.block_state(self.host, position))
+    }
+
+    fn write_blocks(
+        &mut self,
+        world: &core::WorldIdentity,
+        writes: &[core::BlockWrite<mod_api::BlockState>],
+    ) -> Result<u64, String> {
+        if world.dimension() != self.dimension {
+            return Err("operation dimension does not match the validated world".into());
+        }
+        let mut palette = Vec::new();
+        let mut palette_indices = HashMap::new();
+        let mut runs: Vec<BlockRun> = Vec::new();
+        for write in writes {
+            let block = *palette_indices.entry(write.replacement).or_insert_with(|| {
+                palette.push(write.replacement);
+                (palette.len() - 1) as u32
+            });
+            let [x, y, z] = write.position;
+            let can_extend = runs.last().is_some_and(|run| {
+                run.x == x
+                    && run.z == z
+                    && run.block == block
+                    && i32::try_from(run.height)
+                        .ok()
+                        .and_then(|height| run.y.checked_add(height))
+                        == Some(y)
+            });
+            if can_extend {
+                if let Some(run) = runs.last_mut() {
+                    run.height += 1;
+                }
+            } else {
+                runs.push(BlockRun {
+                    x,
+                    z,
+                    y,
+                    height: 1,
+                    surface: None,
+                    block,
+                    only: None,
+                });
+            }
+        }
+
+        self.host.edit_blocks(
+            world.dimension(),
+            &BlockEdit {
+                palette,
+                filters: Vec::new(),
+                runs,
+            },
+        )
+    }
+}
+
 #[derive(Clone, Copy)]
 struct EditorCamera {
     position: [f64; 3],
@@ -112,6 +208,81 @@ impl Mod {
             .unwrap_or_else(|p| p.into_inner())
             .clear();
         *self.resize_drag.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+
+    fn apply_and_record(
+        &self,
+        player: u128,
+        mut operation: core::EditOperation<mod_api::BlockState>,
+        world: &mut HorizonOperationWorld<'_>,
+    ) -> Result<u64, String> {
+        let key = (player, operation.world().dimension().to_owned());
+        {
+            let mut histories = self.histories.lock().unwrap_or_else(|p| p.into_inner());
+            let history = histories
+                .entry(key.clone())
+                .or_insert_with(|| core::EditHistory::with_limits(32, 1_048_576));
+            history
+                .ensure_can_record(&operation)
+                .map_err(|error| error.to_string())?;
+        }
+
+        match core::execute_operation(&mut operation, core::OperationTransition::Apply, world) {
+            Ok(changed) => {
+                let mut histories = self.histories.lock().unwrap_or_else(|p| p.into_inner());
+                let history = histories
+                    .entry(key.clone())
+                    .or_insert_with(|| core::EditHistory::with_limits(32, 1_048_576));
+                match history.record(operation) {
+                    Ok(()) => Ok(changed),
+                    Err((error, mut operation)) => {
+                        drop(histories);
+                        match core::execute_operation(
+                            &mut operation,
+                            core::OperationTransition::Undo,
+                            world,
+                        ) {
+                            Ok(_) => Err(format!(
+                                "edit applied but history registration failed; changes were restored: {error}"
+                            )),
+                            Err(rollback) => Err(format!(
+                                "edit applied but history registration and rollback failed: {error}; {rollback}"
+                            )),
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                let Some(residual) = operation.applied_subset() else {
+                    return Err(error.to_string());
+                };
+                let retained = residual.change_count();
+                let mut histories = self.histories.lock().unwrap_or_else(|p| p.into_inner());
+                let history = histories
+                    .entry(key.clone())
+                    .or_insert_with(|| core::EditHistory::with_limits(32, 1_048_576));
+                match history.record(residual) {
+                    Ok(()) => Err(format!(
+                        "{error}; {retained} blocks remain applied and were recorded for Undo"
+                    )),
+                    Err((history_error, mut residual)) => {
+                        drop(histories);
+                        match core::execute_operation(
+                            &mut residual,
+                            core::OperationTransition::Undo,
+                            world,
+                        ) {
+                            Ok(_) => Err(format!(
+                                "{error}; the partial edit was restored because history rejected it: {history_error}"
+                            )),
+                            Err(rollback) => Err(format!(
+                                "{error}; history rejected the partial edit and rollback failed: {history_error}; {rollback}"
+                            )),
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -680,60 +851,28 @@ impl Hooks for Mod {
                 let block = host
                     .block_state_id(state_name)
                     .ok_or("unknown or invalid block state")?;
-                let height = u32::try_from(i64::from(max.y) - i64::from(min.y) + 1)
-                    .map_err(|_| "invalid selection height")?;
-                let level = host
-                    .level(dimension)
-                    .ok_or("the selected dimension is not loaded")?;
-                let mut changes = Vec::with_capacity(volume as usize);
+                let mut planned_changes = Vec::with_capacity(volume as usize);
                 for y in min.y..=max.y {
                     for z in min.z..=max.z {
                         for x in min.x..=max.x {
-                            let before = level
-                                .block_state(host, [x, y, z])
-                                .ok_or("selection includes an unloaded or out-of-world block")?;
-                            if before != block {
-                                changes.push(core::BlockChange {
-                                    position: [x, y, z],
-                                    before,
-                                    after: block,
-                                });
-                            }
+                            planned_changes.push(core::PlannedBlockChange::new([x, y, z], block));
                         }
                     }
                 }
-                if changes.is_empty() {
+                let plan = core::PlannedOperation::new(
+                    core::WorldIdentity::new(dimension),
+                    core::OperationMetadata::new(
+                        core::OperationKind::FillSelection,
+                        "Fill Selection",
+                    ),
+                    planned_changes,
+                )
+                .map_err(|error| error.to_string())?;
+                let mut world = HorizonOperationWorld::new(host, dimension)?;
+                let Some(operation) = plan.validate(&mut world).map_err(|e| e.to_string())? else {
                     return Ok(0);
-                }
-                let mut runs = Vec::with_capacity(columns as usize);
-                for z in min.z..=max.z {
-                    for x in min.x..=max.x {
-                        runs.push(BlockRun {
-                            x,
-                            z,
-                            y: min.y,
-                            height,
-                            surface: None,
-                            block: 0,
-                            only: None,
-                        });
-                    }
-                }
-                let changed = host.edit_blocks(
-                    dimension,
-                    &BlockEdit {
-                        palette: vec![block],
-                        filters: Vec::new(),
-                        runs,
-                    },
-                )?;
-                self.histories
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .entry((event.player, dimension.into()))
-                    .or_insert_with(|| core::EditHistory::with_limits(32, 1_048_576))
-                    .record(changes);
-                Ok(changed)
+                };
+                self.apply_and_record(event.player, operation, &mut world)
             })();
             match result {
                 Ok(changed) => event.replies.push(Text::literal(format!(
@@ -774,47 +913,77 @@ impl Hooks for Mod {
                     return Err("history only applies in the current dimension".into());
                 }
                 let key = (event.player, dimension.to_string());
-                let (changes, undoing) = {
-                    let histories = self.histories.lock().unwrap_or_else(|p| p.into_inner());
+                let mut world = HorizonOperationWorld::new(host, dimension)?;
+                let (mut operation, direction) = {
+                    let mut histories = self.histories.lock().unwrap_or_else(|p| p.into_inner());
                     let history = histories
-                        .get(&key)
+                        .get_mut(&key)
                         .ok_or("no editor history in this dimension")?;
                     match action {
-                        "undo" => (history.next_undo().ok_or("nothing to undo")?.to_vec(), true),
+                        "undo" => (
+                            history.take_undo().ok_or("nothing to undo")?,
+                            core::HistoryDirection::Undo,
+                        ),
                         "redo" => (
-                            history.next_redo().ok_or("nothing to redo")?.to_vec(),
-                            false,
+                            history.take_redo().ok_or("nothing to redo")?,
+                            core::HistoryDirection::Redo,
                         ),
                         _ => return Err("invalid history action".into()),
                     }
                 };
-                let level = host.level(dimension).ok_or("dimension is not loaded")?;
-                for change in &changes {
-                    let pos = change.position;
-                    let expected = if undoing { change.after } else { change.before };
-                    if level.block_state(host, pos) != Some(expected) {
-                        return Err(
-                            "a block changed since this edit; history was left intact".into()
-                        );
+                if operation.world().dimension() != dimension {
+                    let mut histories = self.histories.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Some(history) = histories.get_mut(&key) {
+                        let _ = match direction {
+                            core::HistoryDirection::Undo => history.restore_undo(operation),
+                            core::HistoryDirection::Redo => history.restore_redo(operation),
+                        };
+                    }
+                    return Err("history operation belongs to a different dimension".into());
+                }
+                let transition = match direction {
+                    core::HistoryDirection::Undo => core::OperationTransition::Undo,
+                    core::HistoryDirection::Redo => core::OperationTransition::Redo,
+                };
+                match core::execute_operation(&mut operation, transition, &mut world) {
+                    Ok(changed) => {
+                        let mut histories =
+                            self.histories.lock().unwrap_or_else(|p| p.into_inner());
+                        let history = histories.get_mut(&key).ok_or("history expired")?;
+                        let moved = match direction {
+                            core::HistoryDirection::Undo => history.complete_undo(operation),
+                            core::HistoryDirection::Redo => history.complete_redo(operation),
+                        };
+                        if let Err((error, operation)) = moved {
+                            let restored = match direction {
+                                core::HistoryDirection::Undo => history.restore_undo(operation),
+                                core::HistoryDirection::Redo => history.restore_redo(operation),
+                            };
+                            if let Err((restore_error, _)) = restored {
+                                return Err(format!(
+                                    "history transition failed: {error}; restoring it failed: {restore_error}"
+                                ));
+                            }
+                            return Err(error.to_string());
+                        }
+                        Ok(changed)
+                    }
+                    Err(error) => {
+                        let mut histories =
+                            self.histories.lock().unwrap_or_else(|p| p.into_inner());
+                        let history = histories.get_mut(&key).ok_or("history expired")?;
+                        let restored = match direction {
+                            core::HistoryDirection::Undo => history.restore_undo(operation),
+                            core::HistoryDirection::Redo => history.restore_redo(operation),
+                        };
+                        restored.map_err(|(restore_error, _)| {
+                            format!(
+                                "history failed: {error}; could not restore entry: {restore_error}"
+                            )
+                        })?;
+                        Err(error.to_string())
                     }
                 }
-                let edit = history_edit(&changes, undoing);
-                let changed = host.edit_blocks(dimension, &edit)?;
-                if changed != changes.len() as u64 {
-                    return Err("not all history blocks were changed".into());
-                }
-                let mut histories = self.histories.lock().unwrap_or_else(|p| p.into_inner());
-                let history = histories.get_mut(&key).ok_or("history expired")?;
-                match action {
-                    "undo" => {
-                        history.undo().ok_or("nothing to undo")?;
-                    }
-                    "redo" => {
-                        history.redo().ok_or("nothing to redo")?;
-                    }
-                    _ => unreachable!(),
-                }
-                Ok(changed)
             })();
             match result {
                 Ok(changed) => event.replies.push(Text::literal(format!(
@@ -869,64 +1038,28 @@ impl Hooks for Mod {
                 }
                 let heights =
                     host.surface_heights(dimension, &columns, Heightmap::MotionBlockingNoLeaves)?;
-                let data = host.read_columns(
-                    dimension,
-                    &columns,
-                    Heightmap::MotionBlockingNoLeaves,
-                    (1, 1),
-                )?;
-                let mut runs = Vec::new();
-                let mut changes = Vec::new();
-                for (index, ((x, z), height)) in columns.into_iter().zip(heights).enumerate() {
+                let mut planned_changes = Vec::new();
+                for ((x, z), height) in columns.into_iter().zip(heights) {
                     let Some(height) = height else { continue };
                     let Some(y) = core::surface_top_block_y(height) else {
                         continue;
                     };
-                    let offset = index * 2;
-                    if data.blocks.len() < offset + 1 {
-                        return Err("incomplete surface read".into());
-                    }
-                    let state_index = data.blocks[offset] as usize;
-                    let before = *data
-                        .palette
-                        .get(state_index)
-                        .ok_or("invalid surface palette index")?;
-                    if before == block {
-                        continue;
-                    }
-                    changes.push(core::BlockChange {
-                        position: [x, y, z],
-                        before,
-                        after: block,
-                    });
-                    runs.push(BlockRun {
-                        x,
-                        z,
-                        y,
-                        height: 1,
-                        surface: None,
-                        block: 0,
-                        only: None,
-                    });
+                    planned_changes.push(core::PlannedBlockChange::new([x, y, z], block));
                 }
-                if runs.is_empty() {
+                if planned_changes.is_empty() {
                     return Ok(0);
                 }
-                let changed = host.edit_blocks(
-                    dimension,
-                    &BlockEdit {
-                        palette: vec![block],
-                        filters: Vec::new(),
-                        runs,
-                    },
-                )?;
-                self.histories
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .entry((event.player, dimension.into()))
-                    .or_insert_with(|| core::EditHistory::with_limits(32, 1_048_576))
-                    .record(changes);
-                Ok(changed)
+                let plan = core::PlannedOperation::new(
+                    core::WorldIdentity::new(dimension),
+                    core::OperationMetadata::new(core::OperationKind::Painter, "Painter"),
+                    planned_changes,
+                )
+                .map_err(|error| error.to_string())?;
+                let mut world = HorizonOperationWorld::new(host, dimension)?;
+                let Some(operation) = plan.validate(&mut world).map_err(|e| e.to_string())? else {
+                    return Ok(0);
+                };
+                self.apply_and_record(event.player, operation, &mut world)
             })();
             match result {
                 Ok(changed) => event
@@ -956,20 +1089,12 @@ impl Hooks for Mod {
         let result = (|| -> Result<u64, String> {
             let mut fields = args.split_whitespace();
             let dimension = fields.next().ok_or("missing dimension")?;
-            let center_x: i32 = fields
-                .next()
-                .ok_or("missing x")?
-                .parse()
-                .map_err(|_| "invalid x")?;
-            let center_z: i32 = fields
-                .next()
-                .ok_or("missing z")?
-                .parse()
-                .map_err(|_| "invalid z")?;
-            let target_y: i32 = fields
+            let center_x = parse_fill_coord(fields.next(), "center x")?;
+            let center_z = parse_fill_coord(fields.next(), "center z")?;
+            let target_y = fields
                 .next()
                 .ok_or("missing target height")?
-                .parse()
+                .parse::<i32>()
                 .map_err(|_| "invalid target height")?;
             let radius: i32 = fields
                 .next()
@@ -998,8 +1123,7 @@ impl Hooks for Mod {
                 Heightmap::MotionBlockingNoLeaves,
                 (1, 1),
             )?;
-            let mut runs = Vec::new();
-            let mut palette = Vec::new();
+            let mut planned_changes = Vec::new();
             for (index, ((x, z), height)) in columns.into_iter().zip(heights).enumerate() {
                 let Some(height) = height else { continue };
                 let dx = x - center_x;
@@ -1024,36 +1148,32 @@ impl Hooks for Mod {
                 let (y, state_index) = if next_height > height {
                     (height, data.blocks[offset] as usize)
                 } else {
-                    (height - 1, data.blocks[offset + 1] as usize)
+                    (
+                        height.checked_sub(1).ok_or("surface height underflow")?,
+                        data.blocks[offset + 1] as usize,
+                    )
                 };
                 let state = *data
                     .palette
                     .get(state_index)
                     .ok_or("invalid surface palette index")?;
-                let block = if let Some(existing) = palette.iter().position(|s| *s == state) {
-                    existing as u32
-                } else {
-                    palette.push(state);
-                    (palette.len() - 1) as u32
-                };
-                runs.push(BlockRun {
-                    x,
-                    z,
-                    y,
-                    height: 1,
-                    surface: None,
-                    block,
-                    only: None,
-                });
+                planned_changes.push(core::PlannedBlockChange::new([x, y, z], state));
             }
-            host.edit_blocks(
-                dimension,
-                &BlockEdit {
-                    palette,
-                    filters: Vec::new(),
-                    runs,
-                },
+            if planned_changes.is_empty() {
+                return Ok(0);
+            }
+            let operation_label = format!("Elevation: {}", elevation_mode.label());
+            let plan = core::PlannedOperation::new(
+                core::WorldIdentity::new(dimension),
+                core::OperationMetadata::new(core::OperationKind::Elevation, operation_label),
+                planned_changes,
             )
+            .map_err(|error| error.to_string())?;
+            let mut world = HorizonOperationWorld::new(host, dimension)?;
+            let Some(operation) = plan.validate(&mut world).map_err(|e| e.to_string())? else {
+                return Ok(0);
+            };
+            self.apply_and_record(event.player, operation, &mut world)
         })();
         match result {
             Ok(changed) => event.replies.push(Text::literal(format!(
@@ -1459,33 +1579,6 @@ fn movement_key(key: &str) -> Option<&'static str> {
         "key.keyboard.left.shift" => Some("key.keyboard.left.shift"),
         "key.keyboard.left.control" => Some("key.keyboard.left.control"),
         _ => None,
-    }
-}
-
-fn history_edit(changes: &[core::BlockChange<mod_api::BlockState>], undoing: bool) -> BlockEdit {
-    let mut palette = Vec::new();
-    let mut palette_indices = HashMap::new();
-    let mut runs = Vec::with_capacity(changes.len());
-    for change in changes {
-        let state = if undoing { change.before } else { change.after };
-        let block = *palette_indices.entry(state).or_insert_with(|| {
-            palette.push(state);
-            (palette.len() - 1) as u32
-        });
-        runs.push(BlockRun {
-            x: change.position[0],
-            z: change.position[2],
-            y: change.position[1],
-            height: 1,
-            surface: None,
-            block,
-            only: None,
-        });
-    }
-    BlockEdit {
-        palette,
-        filters: Vec::new(),
-        runs,
     }
 }
 

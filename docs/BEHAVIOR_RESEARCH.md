@@ -23,7 +23,7 @@ This log records behavior established from the Rust source and the pinned Horizo
 
 - **Source-confirmed:** Selection is the default two-corner inclusive cuboid. LMB sets/replaces the first corner and clears the second; RMB sets the second corner. Bounds normalize either corner order. A wireframe cuboid shows the selected volume.
 - **Source-confirmed:** Selection remains stored when changing tools; the outline is rendered whenever a completed selection exists, not only while Selection is active.
-- **Source-confirmed:** F fills a completed selection with the default block state of the main-hand item. Fill is bounded to 1,048,576 blocks and 65,536 columns, validates dimension and loaded blocks, and is recorded in bounded undo/redo history.
+- **Source-confirmed:** F fills a completed selection with the default block state of the main-hand item. Fill is bounded to 1,048,576 blocks and 65,536 columns, validates dimension, bounds, and loaded blocks, and is recorded in bounded undo/redo history.
 - **Source-confirmed:** Ctrl+Z and Ctrl+Y request Undo and Redo while the editor is open. Conflicts leave history intact if a target block no longer has the expected state.
 - **Mouse lifecycle:** Both selection corners are recorded on button press. Release performs no selection action and is captured. There is no drag selection, selection-clear shortcut, add/subtract/intersect mode, or selection mask.
 - **Preview:** The preview is an axis-aligned cuboid outline at block boundaries. Fill has no separate per-block change preview.
@@ -35,11 +35,11 @@ This log records behavior established from the Rust source and the pinned Horizo
 
 - **Source-confirmed:** Radius is configurable from 1 to 32 blocks. Modes are Raise, Lower, Flatten, Flatten Up, and Flatten Down. LMB uses the selected mode; RMB always uses Lower.
 - **Source-confirmed:** Each press queues one edit. On the next client tick, it is sent to the server. The clicked block and button are captured on press; the current radius and selected mode are read when the queue drains. The server reads loaded surface columns and writes at most one surface block per affected column. The operation uses strength 1 and Smooth falloff, so this is not a continuous stroke and currently has no configurable strength or falloff.
-- **Source-confirmed:** The target height comes from the block under the crosshair plus one. Flatten variants move toward that target. Elevation is not included in Undo/Redo history.
+- **Source-confirmed:** The target height comes from the block under the crosshair plus one. Flatten variants move toward that target. Elevation operations are now included in the same bounded Undo/Redo history as Fill and Painter.
 - **Preview:** While Elevation is active, the preview samples the circular horizontal footprint against client surface heights. It draws only cells where the selected mode predicts a height change; colors vary by mode. Preview and edits are limited to loaded columns.
 - **Mouse lifecycle:** Press applies/queues the action; release is captured and does not repeat or extend it. There is no interpolation between pointer positions.
 - **Cancel:** Closing before the next tick discards a queued Elevation edit. After its command is sent, closing does not undo it.
-- **Edge cases:** Brush radius is 1–32. Unloaded columns are skipped. The server currently does not check X/Z brush-offset overflow or world-coordinate limits before building the column list. No continuous-stroke grouping or history exists.
+- **Edge cases:** Brush radius is 1–32. Unloaded columns are skipped by the surface read; planned block states are then checked against world/build-height bounds and loaded block reads before execution. The validated center range and small radius keep X/Z offset arithmetic within `i32`. No continuous-stroke grouping exists.
 - **Game-observed:** No current-revision game observation is recorded.
 
 ## Painter
@@ -56,6 +56,16 @@ This log records behavior established from the Rust source and the pinned Horizo
 - **Source-confirmed:** `BrushShape` supports sphere, cube, and cylinder membership on integer offsets. Current Painter and Elevation generate a horizontal circle directly and do not call `BrushShape::contains`.
 - **Source-confirmed:** Falloff supports Constant, Linear, and Smooth weights. All return zero outside radius; at zero radius, only the center has weight 1. Elevation currently hardcodes Smooth.
 - **Unknown:** Brush orientation, inner radius, masks, continuous strokes, volumetric operation, and brush-shape selection are not implemented.
+
+## Shared edit operations and history
+
+- **Source-confirmed:** Fill Selection, Painter, and Elevation now create labeled operations scoped to a dimension. Each block change stores its original state, expected current state, and replacement state. The history map is additionally scoped by player ID and cleared when that player logs out.
+- **Source-confirmed:** Planning is separate from validation and execution. Plan construction rejects empty operations and duplicate coordinates. Validation checks world/build-height bounds, reads loaded block states and removes no-op changes. Execution converts the operation to Horizon `BlockEdit` runs.
+- **Source-confirmed:** Undo and Redo compare every current block against the operation's expected state before writing. Conflicts and unloaded blocks leave the history entry available. A successfully recorded new operation clears Redo.
+- **Source-confirmed:** History is in-memory and bounded to 32 operations and 1,048,576 block changes per player/dimension. Entries above the change limit are rejected explicitly before world writes. Process-local Horizon `BlockState` values are not serialized.
+- **Source-confirmed:** Horizon `edit_blocks` returns the count of blocks changed. Unloaded chunks and out-of-height run portions are skipped; documented `Err` cases change nothing. If the returned count differs, the executor reads back affected positions, attempts to restore only positions still at the operation's replacement state, and records only any residual changes confirmed still applied.
+- **Unknown:** `edit_blocks` does not promise atomicity or identify which positions changed. A world changing concurrently between readback and rollback cannot be made fully race-free through this API; incomplete rollback is reported and verified residual changes stay undoable.
+- **Game-observed:** No current-revision game observation is recorded.
 
 ## Earlier visual report
 

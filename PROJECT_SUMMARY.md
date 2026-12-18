@@ -22,7 +22,7 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 - Painter applies the default block state from the main hand to the loaded top surface inside a circular radius. Its live preview marks affected surface cells; paint edits also enter the bounded undo/redo history.
 - Left and right clicks in Selection mode capture block hits as the two selection corners. Mouse actions are captured while the tool is active, and the selected volume is outlined in the world with depth-tested lines.
 - Press **F** with a completed selection to fill it with the default state of the block in the main hand. The server checks the editor session, dimension, coordinates, block state and volume before applying the edit; one operation is capped at 1,048,576 blocks and 65,536 columns.
-- Fill Selection records before/after states in a bounded per-player, per-dimension history. **Ctrl+Z** undoes and **Ctrl+Y** redoes those edits; history refuses to overwrite a block changed after the recorded operation.
+- Fill Selection, Painter, and Elevation record original/expected/replacement states in a bounded per-player, per-dimension history. **Ctrl+Z** undoes and **Ctrl+Y** redoes those edits; history refuses to overwrite a block changed after the recorded operation.
 - Game-independent selection bounds with inclusive coordinates, containment, and checked volume calculation.
 - Sphere, cube, and cylinder brush membership calculations.
 - Constant, linear, and smooth falloff weights.
@@ -36,18 +36,19 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 
 | Area | Public methods and behavior |
 | --- | --- |
-| `src/lib.rs` | `register` registers the default Right Shift key and M alternate. `client_tick_post` toggles the editor, advances its detached camera, and returns the player when the editor closes. `camera_pose` supplies the observer view. Screen input hooks capture camera movement/look, resize drags, Painter/Fill shortcuts and Ctrl+Z/Ctrl+Y history shortcuts. `player_command` tracks editor sessions, validates elevation, paint, fill and history operations, applies block runs and performs the server-side camera return. `history_edit` converts stored block changes into a bulk edit. `render_level_stage` draws the live brush footprints and selection outline. `screen_render_post` draws the docks. Screen mouse hooks route tool/options clicks, resize the docks, and keep editor mouse input from reaching normal gameplay. |
+| `src/lib.rs` | `register` registers the default Right Shift key and M alternate. `client_tick_post` toggles the editor, advances its detached camera, and returns the player when the editor closes. `camera_pose` supplies the observer view. Screen input hooks capture camera movement/look, resize drags, Painter/Fill shortcuts and Ctrl+Z/Ctrl+Y history shortcuts. `player_command` tracks editor sessions, validates elevation, paint, fill and history operations, and performs the server-side camera return. `HorizonOperationWorld` adapts Horizon block reads, bounds and bulk writes; `Mod::apply_and_record` executes and registers edits with rollback handling. `render_level_stage` draws the live brush footprints and selection outline. `screen_render_post` draws the docks. Screen mouse hooks route tool/options clicks, resize the docks, and keep editor mouse input from reaching normal gameplay. |
 | `src/ui.rs` | `draw_editor` draws the Axiom-inspired menu/dock layout, 34-tool icon grid, tabs, collapsible sections, and Selection/Elevation controls. `PanelState` tracks the selected tab, collapsed sections and Elevation dropdown. `panel_widths` supplies initial dock sizes. `tool_at` and `right_action` map dock clicks to tools, radius, mode, tab, and collapse actions. `panel_contains` identifies dock input regions. Vector glyphs are drawn by category without bundling Axiom assets. |
 | `core::selection` | `BlockPos::new`, `Selection::new`, `Selection::bounds`, `SelectionBounds::contains`, and `SelectionBounds::volume` define inclusive block-space selections. |
 | `core::surface` | `surface_top_block_y` converts a heightmap's first-free Y coordinate to the top surface block coordinate. |
 | `core::brush` | `BrushShape::contains` tests an integer offset against a sphere, cube, or cylinder. `Falloff::weight` returns a bounded brush weight. |
 | `core::elevation` | `apply_elevation` computes a new height for one sample using the selected mode, strength, radius, distance, and falloff. |
-| `core::history` | `EditHistory::new` / `with_limits`, `record`, `undo`, `redo`, `next_undo`, `next_redo`, `can_undo`, and `can_redo` manage entry- and change-bounded batches. `BlockChange` stores a position and before/after values. |
+| `core::operation` | `PlannedOperation` validates unique coordinates and loaded block states before producing an `EditOperation`. Each `BlockChange` stores the original, expected current, and replacement states. `execute_operation` handles Apply/Undo/Redo and attempts a safe rollback after partial writes. |
+| `core::history` | `EditHistory::new` / `with_limits`, `record`, `take_undo` / `take_redo`, `complete_undo` / `complete_redo`, restore operations, and availability checks manage bounded operation stacks. Oversized history entries return an explicit error. |
 | `core::editor` | `ActiveTool` identifies all 34 catalogued Axiom tools. `TOOL_CATALOG` supplies each tool's label, category, and implementation status. `EditorState::set_first_corner` starts or resets a selection, `set_second_corner` sets its opposite corner, and `selection` returns completed bounds. |
 
 ## Roadmap
 
-The complete port sequence, grouped by shared foundations and editor feature systems, is maintained in [docs/AXIOM_PORT.md](docs/AXIOM_PORT.md). Fill Selection and Painter record before/after states and support bounded undo/redo. The next implementation block is the reusable Brush Engine and Selection fundamentals; after that, finish Elevation's continuous strokes, settings, preview, smoothing, and history. Feature validation is deferred until the user runs the game.
+The complete port sequence, grouped by shared foundations and editor feature systems, is maintained in [docs/AXIOM_PORT.md](docs/AXIOM_PORT.md). Fill Selection, Painter, and Elevation use the shared operation and bounded history system. Task 002 is complete; Brush Engine work should begin only in the next task, alongside Selection fundamentals, followed by the remaining Elevation work. Feature validation is deferred until the user runs the game.
 
 ## Work completed in this checkout
 
@@ -65,8 +66,9 @@ The complete port sequence, grouped by shared foundations and editor feature sys
 - Added Painter for the loaded surface with a circular footprint preview and held-block palette; Painter operations share the same undo/redo history.
 - Audited the architecture and pinned SDK in `docs/ARCHITECTURE_AUDIT.md`; documented behavior and open questions in `docs/BEHAVIOR_RESEARCH.md`.
 - Corrected Painter's surface Y mapping, bounded falloff to the brush radius, and canceled queued operations and input capture when the editor closes.
+- Added the shared planning, validation, execution, rollback, and history path for Fill Selection, Painter, and all Elevation modes.
 - Added this project summary and repository overview.
 
 ## Current limitation
 
-This is an early development slice, not a complete Axiom port. The UI catalogs all 34 tools, but only Selection, Elevation and a basic surface Painter perform world edits; Fill is available as a Selection operation. Clipboard, history for Elevation and other tools, remaining tools and Axiom's full operation and world-property systems remain planned. Elevation changes one surface layer per click. The camera currently uses chunks already loaded around the player; moving it far away does not yet request new chunks. The preview likewise shows only columns currently held by the client.
+This is an early development slice, not a complete Axiom port. The UI catalogs all 34 tools, but only Selection, Elevation and a basic surface Painter perform world edits; Fill is available as a Selection operation. Clipboard, additional tools and Axiom's full world-property systems remain planned. Fill, Painter and Elevation use shared bounded undo/redo history. Elevation changes one surface layer per click. The camera currently uses chunks already loaded around the player; moving it far away does not yet request new chunks. The preview likewise shows only columns currently held by the client.

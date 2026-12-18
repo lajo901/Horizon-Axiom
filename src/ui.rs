@@ -313,7 +313,7 @@ fn draw_section_content(
         }
         3 => {
             draw.text(
-                "Fill and Painter edits",
+                "Fill, Painter, and Elevation edits",
                 [x + 10.0, y + 8.0],
                 0xFFB8C7D8,
                 false,

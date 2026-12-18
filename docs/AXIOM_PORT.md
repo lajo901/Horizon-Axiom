@@ -4,21 +4,25 @@ The installed Axiom 5.5.0 mod is the behavioral and feature reference. Its JAR d
 
 ## Editor tools
 
-The Axiom UI lists 34 tools. Selection supports two-corner bounds and Fill Selection with the main-hand block, including bounded undo/redo. Elevation supports Raise, Lower, Flatten, Flatten Up, and Flatten Down, one surface layer per click. Painter supports a basic loaded-surface click with the main-hand block and bounded undo/redo. These are partial implementations, not complete Axiom tools. Fill is an Operations menu command in Axiom, not one of its 34 toolbar tools.
+The Axiom UI lists 34 tools. Selection supports two-corner bounds and Fill Selection with the main-hand block, including bounded undo/redo. Elevation supports Raise, Lower, Flatten, Flatten Up, and Flatten Down, one surface layer per click, and bounded undo/redo. Painter supports a basic loaded-surface click with the main-hand block and bounded undo/redo. These are partial implementations, not complete Axiom tools. Fill is an Operations menu command in Axiom, not one of its 34 toolbar tools.
 
 | Group | Tools | Current state |
 | --- | --- | --- |
 | Selection | Selection, Box Select, Freehand Select, Lasso Select, Magic Select | Two-corner block bounds and outline; Fill Selection plus bounded undo/redo are implemented, other selection variants planned |
-| Terrain shaping | Elevation, Flatten, Melt, Smooth, Rock, Roughen, Blend, Sculpt Draw, Slope, Distort, Floodfill | Elevation's five height modes change one surface block per click; others planned |
+| Terrain shaping | Elevation, Flatten, Melt, Smooth, Rock, Roughen, Blend, Sculpt Draw, Slope, Distort, Floodfill | Elevation's five height modes change one surface block per click with undo/redo; continuous strokes and other tools planned |
 | Painting | Painter, Biome Painter, Gradient Painter, Noise Painter, Clentaminator, Fluid Ball, Script Brush, Freehand Draw | Painter edits the loaded top surface with the main-hand block and a circular preview; other tools planned |
 | Path and measurement | Path, Ruler, Annotation | Planned |
 | Construction | Shape, Modelling, Extrude, Stamp, Text, Shatter, Weld | Planned |
+
+## Shared operation path
+
+Fill Selection, Painter, and Elevation create plans of unique coordinates and replacement states. Validation checks world/build-height bounds, reads loaded blocks, captures original states, and removes no-op changes. Horizon `edit_blocks` applies complete typed states through a bulk edit. A mismatched changed count triggers readback and a best-effort rollback of positions that still match the operation's replacement state; only confirmed residual changes are retained in history. The SDK does not promise atomic writes, so rollback reports any remaining or unreadable changes.
 
 ## Other Axiom systems
 
 - Selection operations: expand, shrink, smooth, filter, and distort.
 - Clipboard: copy, cut, paste, rotation, scaling, keep-existing and paste-air options.
-- Undo/redo history and descriptive operation entries. Fill Selection and Painter are recorded with block-state snapshots; history for other tools is pending.
+- Undo/redo history and descriptive operation entries. Fill Selection, Painter, and Elevation use the shared operation history with original, expected, and replacement block states.
 - Tool masks: block, biome, surface, height, angle, adjacency, selection, visibility and boolean composition.
 - Brush shapes, orientation, falloff, radius, strength and continuous strokes.
 - Builder tools: clone, erase, move, extrude, mirror, smear and stack, with symmetry controls.
