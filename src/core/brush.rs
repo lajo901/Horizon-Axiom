@@ -34,6 +34,9 @@ impl Falloff {
         if radius == 0.0 {
             return if distance == 0.0 { 1.0 } else { 0.0 };
         }
+        if distance > radius {
+            return 0.0;
+        }
 
         let edge = (distance / radius).clamp(0.0, 1.0);
         match self {
@@ -41,5 +44,39 @@ impl Falloff {
             Self::Linear => 1.0 - edge,
             Self::Smooth => 1.0 - edge * edge * (3.0 - 2.0 * edge),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Falloff;
+
+    #[test]
+    fn constant_falloff_is_zero_outside_radius() {
+        assert_eq!(Falloff::Constant.weight(2.0, 2.0), 1.0);
+        assert_eq!(Falloff::Constant.weight(2.01, 2.0), 0.0);
+    }
+
+    #[test]
+    fn gradual_falloffs_reach_zero_at_and_outside_edge() {
+        for falloff in [Falloff::Linear, Falloff::Smooth] {
+            assert_eq!(falloff.weight(2.0, 2.0), 0.0);
+            assert_eq!(falloff.weight(3.0, 2.0), 0.0);
+        }
+    }
+
+    #[test]
+    fn zero_radius_only_includes_center() {
+        for falloff in [Falloff::Constant, Falloff::Linear, Falloff::Smooth] {
+            assert_eq!(falloff.weight(0.0, 0.0), 1.0);
+            assert_eq!(falloff.weight(0.1, 0.0), 0.0);
+        }
+    }
+
+    #[test]
+    fn invalid_distances_and_radii_have_no_weight() {
+        assert_eq!(Falloff::Constant.weight(f32::NAN, 1.0), 0.0);
+        assert_eq!(Falloff::Smooth.weight(-1.0, 1.0), 0.0);
+        assert_eq!(Falloff::Linear.weight(0.0, f32::INFINITY), 0.0);
     }
 }

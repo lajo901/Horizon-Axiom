@@ -1,0 +1,201 @@
+# Architecture Audit
+
+Audit date: 2026-12-18. This report describes the Rust source and the pinned Horizon SDK. The launcher and game were not started. Findings A-01, A-02, A-06, and the history-label part of A-09 received the minimal fixes listed below; compilation and test results are recorded after verification.
+
+## Summary
+
+The project is a small native Horizon mod with a useful separation between a few pure data/algorithm modules and Horizon hooks. It is not yet a general editor architecture: `Mod` owns the editor, UI state, camera, pending requests, session set and history; `src/lib.rs` also implements three world-edit paths directly. The UI calls the tool catalog, but the catalog is not a lifecycle or operation registry.
+
+The initial audit found two concrete correctness issues that needed stabilization before adding more tools:
+
+1. Painter uses the heightmap's first free Y as its write position, although the SDK documents the visible surface block at `height - 1`. The same off-by-one appears in its preview and the position stored for history.
+2. Pending edit queues are not cleared when the editor closes. If a close happens before the next open-screen tick drains a queue, a queued operation can survive and run in a later editor session.
+
+Other significant gaps are missing Elevation history, no operation abstraction, per-block synchronous reads for large fills, limited core-test coverage, no persistent settings, and UI controls that are currently static placeholders.
+
+## Current architecture
+
+```mermaid
+flowchart TD
+  H[Horizon Hooks] --> M[Mod state in src/lib.rs]
+  I[Screen input hooks] --> U[UI hit routing in src/ui.rs]
+  U --> E[EditorState and PanelState]
+  I --> Q[Pending edit queues]
+  T[Client tick] --> Q
+  Q --> C[Client chat commands]
+  C --> P[Server player_command hook]
+  P --> S[Session checks]
+  P --> W[Horizon ServerHost world APIs]
+  P --> R[Per-player/per-dimension history]
+  V[Render hooks] --> Wc[Horizon ClientHost reads]
+  V --> G[World preview geometry]
+  V --> U
+  E --> Core[Pure core modules]
+  P --> Core
+```
+
+### Component map
+
+| Component | Responsibilities and public surface | Dependencies, reuse and limits |
+| --- | --- | --- |
+| `src/lib.rs` / `Mod` | Implements Horizon `Hooks`; registers two editor keys; owns camera, editor, tool radius/mode, sessions, queues and history. `player_command` implements session, return, Fill, Painter, Elevation and history commands. | Depends directly on `ClientHost`, `ServerHost`, UI and core. Most world algorithms, validation, transport and response handling live in one file. No common world adapter or edit transaction type. |
+| Input routing in `src/lib.rs` | Screen key, mouse press/release and drag hooks route panel, camera and tool input. | Press applies Selection/Elevation/Painter on mouse-down; there is no continuous stroke state. Queued work is not canceled on close or tool switch. Mouse release handling differs for middle mouse from left/right. |
+| `src/ui.rs` | `draw_editor`, `tool_at`, `right_action`, `panel_contains`, `panel_widths`; draws both docks, 34 icon cells, tool options, tabs and sections. | Draw code and hit regions duplicate layout constants. Only Elevation dropdown, radius, tabs, collapse and tool cells are interactive. Top menu, clipboard, palette, active block, history and world properties are largely static. |
+| `core::editor` | `ActiveTool`, `ToolCategory`, `ToolDefinition`, `TOOL_CATALOG`, and two-corner `EditorState`. | Catalog stores only a boolean `implemented`; it has no settings, lifecycle, activation/deactivation, preview or operation contract. Three tools are marked implemented even though they are partial. |
+| `core::selection` | Inclusive `BlockPos`, `Selection`, normalized `SelectionBounds`, containment and checked volume. | Pure and reusable. Only a single axis-aligned cuboid is representable; no clear, set operations, shape iterator or mask. |
+| `core::brush` | Sphere/cube/cylinder membership and Constant/Linear/Smooth weights. | Pure and reusable but not wired into a shared tool engine. Constant falloff currently returns full weight outside the radius. |
+| `core::elevation` | Five modes, names used in commands, and a one-sample `apply_elevation`. | Pure and reusable. Caller hardcodes strength and Smooth falloff. No stroke/rate/smoothing/height settings. |
+| `core::history` | Generic `BlockChange<T>` batches with entry/change limits, undo/redo stacks and next-batch accessors. | Pure and reusable. It is integrated only for Fill and Painter, not Elevation. No operation label/time/author, persistence, byte-accurate memory accounting or transaction grouping. `record` silently ignores oversized batches. |
+| Horizon access | Client reads camera, hit, held stack, surface heights and screen state; server reads columns/block states and applies `BlockEdit`. | Calls are made directly by hook code. SDK provides `surface_heights`, `read_columns`, individual `LevelRef::block_state`, `level_is_loaded`, `edit_blocks`, and biome read/write methods. `read_columns` is heightmap-relative, not an arbitrary region read. `edit_blocks` skips unloaded columns and does not run neighbor updates or drops. |
+| Manifest and settings | `horizon-mod.toml` pins Horizon/game and declares registry capability. English key labels are in `assets/axiom_horizon/lang/en_us.json`. | No editor settings are persisted. In-memory state resets with the mod. This task adds focused unit tests for surface coordinate mapping and brush falloff; UI, input lifecycle, world edits and integration behavior remain untested. |
+
+## Verified feature state
+
+- Editor toggle keys: Right Shift and M. A custom screen is opened and a detached camera pose is supplied while it remains open.
+- Left/right docks are drawn; their borders can be resized. WASD, Space, Shift, Ctrl and middle drag are routed to camera movement/look.
+- Selection stores two block positions, derives inclusive bounds and draws a cuboid outline. LMB starts/replaces the first corner; RMB sets the second.
+- Elevation has five mode values, radius 1–32, one click per operation and a world preview. The current server write is one surface-layer run per affected column; it is not a continuous stroke and is not recorded in history.
+- Painter queues one click using the main-hand placeable block and a circular set of surface columns. Its position currently uses the wrong side of the heightmap boundary (finding A-01).
+- Fill Selection uses F while Selection is active; it validates the open session, inclusive bounds, dimension, state, loaded blocks and caps the request at 1,048,576 blocks and 65,536 columns. It scans individual block positions before issuing one bulk write.
+- Ctrl+Z/Ctrl+Y applies history for Fill and Painter only. Conflict checks compare each current block against the recorded expected state. Histories are in-memory and scoped by player and dimension.
+- The main menu labels, clipboard contents, palette swatches, active-block panel and world-property rows do not yet perform their apparent functions. The “Ctrl+C to copy selection” hint is not backed by a key handler.
+
+## Findings and recommended changes
+
+Severity uses **Critical**, **Important**, **Optional**, and **Not currently necessary**.
+
+### A-01 — Painter target and preview are one block too high — Critical (resolved)
+
+The SDK defines a surface height as one above the highest counted block. `read_columns(..., (1, 1))` returns the block at `height - 1` first, then the block at `height`. Painter reads that first block as `before`, but records and writes at `y = height`; its preview draws at `height + 1.01`. This means the code places above the surface and records the old surface state at the wrong coordinate, so undo cannot restore the intended surface.
+
+- Affected: `src/lib.rs` Painter server operation and `render_level_stage`; `PROJECT_SUMMARY.md` and `docs/AXIOM_PORT.md` claims.
+- Resolution: Painter now maps the heightmap's first-free Y to `height - 1` for writes/history and draws the preview on that block's top face. A pure coordinate helper and regression tests cover this mapping.
+- Breaking: no.
+- Verification: add a pure coordinate regression test; compilation is not an in-game confirmation. Game verification remains deferred by the user.
+
+### A-02 — Pending edits survive editor close — Critical (resolved for close and startup failure)
+
+`pending_edits`, `pending_fills`, `pending_paints` and `pending_history` are drained only while the editor screen is open. The close-key path takes the camera and closes the screen before draining them; the implicit screen-close path also returns without draining. A request left in one of these vectors can therefore execute after a later open.
+
+- Affected: `src/lib.rs` close/return paths and all four queues.
+- Resolution: explicit close, implicit screen close, and client-side editor/session startup failures clear all four pending queues, movement keys, and resize drag state. The server logout hook removes that player's session/history; it does not indiscriminately clear the shared client queues.
+- Breaking: no; this defines closing as cancellation of work not yet sent to the server.
+- Verification: add a queue-lifecycle unit test if queue state is extracted into a small pure helper; otherwise source-level review plus `cargo check`. Do not launch the game.
+
+### A-03 — Elevation is missing from Undo/Redo — Important
+
+Elevation calls `edit_blocks` but does not capture before/after states or record a history batch, while the UI offers Ctrl+Z/Ctrl+Y and its history panel mentions editing. A user can undo Painter/Fill but not the terrain brush.
+
+- Affected: `src/lib.rs` Elevation command, `core::history`, history UI.
+- Recommendation: include Elevation in a shared operation record after the world-write representation is stabilized; avoid building a separate history path.
+- Breaking: no expected API break; internal state changes only.
+- Verification: unit-test operation-to-history conversion and conflict handling; later validate in game when authorized.
+
+### A-04 — World writes are duplicated and not transactional — Important
+
+Fill, Painter and Elevation each parse a chat command, validate parameters, read world state and build `BlockEdit` independently. Fill and Painter separately record history. They do not share an operation boundary or common partial-failure policy. Elevation also lacks coordinate bounds checks before adding brush offsets.
+
+- Affected: `src/lib.rs`, `core::history`, future `core::operation` / world adapter.
+- Recommendation: introduce a small internal edit result/operation representation only after documenting current API guarantees; keep Horizon reads/writes in the adapter and pure planning in core.
+- Breaking: no external API; internal refactor should preserve command behavior.
+- Verification: unit tests for operation validation/palette/run generation, then `cargo check`; no game launch.
+
+### A-05 — Large Fill performs up to one million individual reads — Important
+
+Fill checks every position by calling `LevelRef::block_state` once per block on the server tick, then writes with bulk `edit_blocks`. A max-size Fill can therefore make a million synchronous host calls before changing the world.
+
+- Affected: `src/lib.rs` Fill path and Horizon world adapter.
+- Recommendation: retain the explicit volume cap; profile in an authorized later test, then chunk work or use a better SDK read if available. `read_columns` is surface-relative and is not a general arbitrary-region read.
+- Breaking: no.
+- Verification: unit-test sizing and chunking boundaries; measure only in a later user-run game test.
+
+### A-06 — Brush radius/falloff contract is incomplete — Important (resolved)
+
+`BrushShape::contains` is not used by Painter or Elevation. `Falloff::Constant::weight` returns 1 for every finite nonnegative distance, including distances outside `radius`. Current Elevation happens to hardcode Smooth; future tools using Constant can exceed their intended radius unless they add a second membership check.
+
+- Affected: `src/core/brush.rs`, `src/core/elevation.rs`, future brush consumers.
+- Resolution: every falloff now returns zero beyond radius, preserves the zero-radius center behavior, and has boundary/invalid-input tests. Brush consumers still need to combine shape membership and falloff explicitly.
+- Breaking: values outside radius change from 1 to 0, which is the expected bounded-brush contract.
+- Verification: tests for all falloffs at center, inside, boundary, outside, zero radius and invalid inputs.
+
+### A-07 — Tool completion status is too coarse — Important
+
+`ToolDefinition.implemented: bool` marks Selection, Elevation and Painter green even though Selection lacks clear/boolean operations, Elevation lacks continuous strokes/settings/history, and Painter is a basic surface click. It cannot express research, partial implementation or validation.
+
+- Affected: `src/core/editor.rs`, `src/ui.rs`, docs.
+- Recommendation: replace the boolean with a small status enum (NotStarted, ResearchRequired, Partial, Complete) and do not use Complete until the Definition of Done is met.
+- Breaking: internal source API only.
+- Verification: a catalog consistency test and UI mapping test.
+
+### A-08 — Input routing has no unified pointer lifecycle — Important (partially resolved)
+
+Tool edits are applied from mouse-down events. There is no common pointer state, drag interpolation, stroke grouping or cancellation callback. Middle-button press/drag are captured for camera look, but the middle release may reach the underlying screen because the release hook only cancels LMB/RMB or releases over a panel.
+
+- Affected: input hooks in `src/lib.rs`, future brush engine.
+- Resolution: middle-button release is now captured symmetrically with its camera drag; closing clears queued work and captured resize/movement state. There is still no common pointer router, drag interpolation, stroke grouping, or tool-switch cancellation state.
+- Breaking: no external API; interaction behavior is clarified.
+- Verification: unit tests for router transitions; manual validation deferred.
+
+### A-09 — UI controls advertise functionality they do not have — Important (partially resolved)
+
+Clipboard says Ctrl+C, but there is no Ctrl+C handler. Most top-menu labels, clipboard, palette, Active Block, History contents and World Properties rows are static. The history section currently says “Fill Selection edits” despite Painter also recording history.
+
+- Affected: `src/ui.rs`, screen key handling and `PROJECT_SUMMARY.md`.
+- Resolution: the history panel now says “Fill and Painter edits.” Other controls listed above remain placeholders and should be handled alongside their implementations.
+- Breaking: no.
+- Verification: hit-target mapping tests where practical; no game launch.
+
+### A-10 — Limited automated tests and no persisted editor settings — Important (partially resolved)
+
+The initial repository had no tests. Editor state/radius/mode/panel sizes/history are in-memory `Mutex` fields. This task adds six unit tests for surface Y mapping and brush falloff; it does not add UI, input, or Horizon integration tests.
+
+- Affected: core modules, `Mod`, settings/storage integration.
+- Recommendation: continue adding focused core tests. Investigate Horizon's supported settings/storage surfaces before selecting persistence; do not serialize process-local `BlockState` IDs.
+- Breaking: no.
+- Verification: `cargo test` runs the six core tests; later restart-persistence test only if/when settings are implemented.
+
+### A-11 — Repeated preview work and duplicated geometry — Optional
+
+Elevation and Painter rebuild a circle of columns and issue a client surface-height query each render; their cell geometry is separate, and selection has a third renderer. This is adequate for radius 32 but duplicates mapping and color/depth rules.
+
+- Affected: `render_level_stage`, possible `core::preview`.
+- Recommendation: share coordinate/preview data after the next brush design, not as a premature general renderer.
+- Breaking: no.
+- Verification: pure geometry tests and frame profiling later.
+
+## Horizon SDK findings
+
+- `surface_heights` returns one above the highest block counted by the heightmap; unloaded columns return `None`.
+- `read_columns` reads a vertical band around that height, bottom first. With `(1, 1)`, `blocks[index * 2]` is the top counted block at `height - 1`, and the second state is at `height`.
+- `LevelRef::block_state` reads an individual loaded position. No arbitrary full-region block read was found in the pinned API.
+- `edit_blocks` writes typed block states in bulk, skips unloaded/out-of-height positions, returns the number changed, and does not perform neighbor updates or drops. The mod must decide how to handle a partial count before committing history.
+- The pinned SDK exposes biome lookup/set/fill APIs, but no current editor feature calls them.
+- The mod declares only the `registries` capability. This audit found no project use of persistent settings or saved per-player history.
+
+## Stabilization changes
+
+- Added `core::surface_top_block_y` for the heightmap first-free-Y convention. Painter uses it consistently for the changed block, its history record, and preview placement.
+- Centralized cancellation of queued Elevation, Fill, Painter, and history requests. Explicit close, implicit close, and client-side startup failure paths also clear movement and panel-resize capture.
+- Captured middle-button release to match the existing middle-button look drag.
+- Bounded all falloff results to the brush radius and added focused tests for radius edges, zero radius, and invalid values.
+- Corrected the history panel label to include Painter.
+- Added `docs/BEHAVIOR_RESEARCH.md` so later tasks can distinguish source facts, game observations, historical reports, and open questions.
+
+## Verification
+
+- `cargo fmt` — passed.
+- `cargo check` — passed against the repository's pinned local Horizon SDK and native mod manifest.
+- `cargo test` — passed: 6 unit tests, 0 failures; no doctests are defined.
+- `git diff --check` — passed after the final documentation update.
+- The Horizon launcher and game were not started, so no in-game behavior is claimed as validated.
+
+## Prioritized stabilization sequence
+
+1. **Done:** Fix Painter's surface Y mapping and add regression tests. (No API break; `src/lib.rs`, `src/core/surface.rs`.)
+2. **Done for editor close/startup failure:** Clear pending operations and input capture. (No API break; `src/lib.rs`; verified by source review.)
+3. **Done:** Bound falloff outside the brush and add core tests. (Behavior correction; `src/core/brush.rs`.)
+4. **Partially done:** Correct inaccurate history labels; tool completion status and other static placeholders still need follow-up. (No API break; `src/ui.rs`, docs.)
+5. Define the smallest shared operation representation from current Fill/Painter/Elevation needs; then wire history consistently. (Internal refactor; core and hooks; unit-test palette/run conversion and conflict behavior.)
+6. Only then implement Task 002's Brush Engine and selection improvements.
+
+No in-game validation is claimed. The master plan and behavior log are separate references; neither grants permission to copy Axiom code, assets or implementation details.

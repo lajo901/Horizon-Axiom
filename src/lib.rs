@@ -89,6 +89,32 @@ impl Default for Mod {
     }
 }
 
+impl Mod {
+    fn cancel_pending_work(&self) {
+        self.pending_edits
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+        self.pending_fills
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+        self.pending_paints
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+        self.pending_history
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+        self.movement_keys
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+        *self.resize_drag.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
+
 #[mod_api::horizon_mod]
 impl Hooks for Mod {
     fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
@@ -112,13 +138,10 @@ impl Hooks for Mod {
         let m_key = host.consume_click(MOD_ID, OPEN_EDITOR_RIGHT_SHIFT);
         if host.mod_screen() == Some(MOD_ID) {
             if right_shift || m_key {
+                self.cancel_pending_work();
                 let camera = self.camera.lock().unwrap_or_else(|p| p.into_inner()).take();
                 host.mod_screen_close(MOD_ID);
                 if let Some(camera) = camera {
-                    self.movement_keys
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .clear();
                     let dimension = host
                         .camera()
                         .map(|c| c.dimension)
@@ -271,11 +294,9 @@ impl Hooks for Mod {
             }
             return;
         }
-        if let Some(camera) = self.camera.lock().unwrap_or_else(|p| p.into_inner()).take() {
-            self.movement_keys
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .clear();
+        let camera = self.camera.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(camera) = camera {
+            self.cancel_pending_work();
             let dimension = host
                 .camera()
                 .map(|c| c.dimension)
@@ -304,7 +325,16 @@ impl Hooks for Mod {
             return;
         }
         if host.mod_screen_open(MOD_ID) {
-            let _ = host.send_chat("/axiom_horizon_session open");
+            if let Err(error) = host.send_chat("/axiom_horizon_session open") {
+                host.mod_screen_close(MOD_ID);
+                self.camera.lock().unwrap_or_else(|p| p.into_inner()).take();
+                self.cancel_pending_work();
+                let _ =
+                    host.show_action_bar(Text::literal(format!("Editor session failed: {error}")));
+            }
+        } else {
+            self.camera.lock().unwrap_or_else(|p| p.into_inner()).take();
+            self.cancel_pending_work();
         }
     }
 
@@ -494,6 +524,10 @@ impl Hooks for Mod {
             }
             let sizes = *self.panel_widths.lock().unwrap_or_else(|p| p.into_inner());
             if matches!(event.button, 0 | 1) {
+                event.cancelled = true;
+                return mod_api::Flow::Cancel;
+            }
+            if event.button == 2 {
                 event.cancelled = true;
                 return mod_api::Flow::Cancel;
             }
@@ -844,7 +878,10 @@ impl Hooks for Mod {
                 let mut runs = Vec::new();
                 let mut changes = Vec::new();
                 for (index, ((x, z), height)) in columns.into_iter().zip(heights).enumerate() {
-                    let Some(y) = height else { continue };
+                    let Some(height) = height else { continue };
+                    let Some(y) = core::surface_top_block_y(height) else {
+                        continue;
+                    };
                     let offset = index * 2;
                     if data.blocks.len() < offset + 1 {
                         return Err("incomplete surface read".into());
@@ -1151,7 +1188,10 @@ impl Hooks for Mod {
                 {
                     let mut quads = Vec::new();
                     for ((x, z), height) in columns.into_iter().zip(heights) {
-                        let Some(y) = height else { continue };
+                        let Some(height) = height else { continue };
+                        let Some(y) = core::surface_top_block_y(height) else {
+                            continue;
+                        };
                         let top = f64::from(y) + 1.01;
                         let x0 = f64::from(x);
                         let x1 = x0 + 1.0;

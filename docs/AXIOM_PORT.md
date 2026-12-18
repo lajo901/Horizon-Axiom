@@ -4,7 +4,7 @@ The installed Axiom 5.5.0 mod is the behavioral and feature reference. Its JAR d
 
 ## Editor tools
 
-The Axiom UI lists 34 tools. Selection and Elevation perform world operations; Selection supports two-corner bounds and Fill Selection with the main-hand block, including bounded undo/redo. Elevation supports Raise, Lower, Flatten, Flatten Up, and Flatten Down, one surface layer per click. Painter and the other tools are not implemented yet. Fill is an Operations menu command in Axiom, not one of its 34 toolbar tools.
+The Axiom UI lists 34 tools. Selection supports two-corner bounds and Fill Selection with the main-hand block, including bounded undo/redo. Elevation supports Raise, Lower, Flatten, Flatten Up, and Flatten Down, one surface layer per click. Painter supports a basic loaded-surface click with the main-hand block and bounded undo/redo. These are partial implementations, not complete Axiom tools. Fill is an Operations menu command in Axiom, not one of its 34 toolbar tools.
 
 | Group | Tools | Current state |
 | --- | --- | --- |
@@ -29,12 +29,12 @@ The Axiom UI lists 34 tools. Selection and Elevation perform world operations; S
 
 ## Port sequence
 
-1. Build the shared editor foundation: tool registry, selection model, camera/input routing, preview geometry, operation queue, and persistent undo history. The tool registry, selection bounds, editor routing and basic operation queue are in place.
-2. Complete selection and clipboard with read/write of full block states, entities, rotations, paste filters and undo/redo. Two-corner selection, Fill Selection, Painter and their bounded undo/redo are in place; copy, cut, paste and transforms remain.
-3. Complete the surface brush framework: configurable shapes, masks, falloff, strength, click-and-drag strokes, and previews. Finish Elevation, Flatten, Painter, Biome Painter, Smooth, Melt, Rock, Roughen, Blend, Sculpt Draw and Slope.
+1. Complete shared foundations: build the reusable Brush Engine and Selection operations on the existing editor routing and bounded history.
+2. Finish Elevation with continuous strokes, smoothing, configurable falloff, accurate preview, cancellation, and undo/redo.
+3. Extend Painter and complete clipboard with full block-state copy/cut/paste, transforms, and filters.
 4. Add volumetric selection tools and construction tools: box/freehand/lasso/magic selection, shape generation, extrude, stamp, text, shatter and weld.
 5. Implement path, ruler, annotations, builder tools, symmetry, and the remaining terrain tools.
 6. Implement menu operations, world properties, blueprints and schematic workflows, custom blocks, display entities and editing capabilities.
 7. Match the full Axiom panel layout, icons, dropdowns, keyboard shortcuts and persistent settings as the feature groups become functional.
 
-Keep the tool catalog and this table current as each feature moves from planned to partial or complete. Avoid claiming whole-system support when only a basic mode is available.
+Keep the tool catalog and this table current as each feature moves from planned to partial or complete. Record source-confirmed behavior, actual game observations, and unknowns separately in [BEHAVIOR_RESEARCH.md](BEHAVIOR_RESEARCH.md). Avoid claiming whole-system support when only a basic mode is available.

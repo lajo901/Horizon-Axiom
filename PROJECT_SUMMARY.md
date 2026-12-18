@@ -2,13 +2,13 @@
 
 ## Goal
 
-Port the complete feature set of Axiom's in-game world editor to a native Rust mod for Horizon. The port is a clean-room implementation and will proceed by functional systems. The complete inventory and sequence are in [docs/AXIOM_PORT.md](docs/AXIOM_PORT.md). The initial target is single-player.
+Port the complete feature set of Axiom's in-game world editor to a native Rust mod for Horizon. The port is a clean-room implementation and will proceed by functional systems. The complete inventory and sequence are in [docs/AXIOM_PORT.md](docs/AXIOM_PORT.md). Current behavior facts and open research questions are recorded in [docs/BEHAVIOR_RESEARCH.md](docs/BEHAVIOR_RESEARCH.md). The initial target is single-player.
 
 The installed Axiom 5.5.0 JAR targets Minecraft 26.2 and declares all rights reserved. It is a behavioral reference only. This repository contains no Java implementation or Axiom assets; the Rust implementation is written independently.
 
 ## Current state
 
-The repository root is the native project, pinned to Horizon build `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` (game 26.3). The pinned SDK is cached locally under `.horizon/sdk/` and is ignored by Git.
+The repository root is the native project, pinned to Horizon build `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` (game 26.3). The pinned SDK is cached locally under `.horizon/sdk/` and is ignored by Git. See [docs/ARCHITECTURE_AUDIT.md](docs/ARCHITECTURE_AUDIT.md) for architecture findings and stabilization status.
 
 ### Implemented
 
@@ -28,6 +28,9 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 - Constant, linear, and smooth falloff weights.
 - Elevation calculation modes: Raise, Lower, Flatten, Flatten Up, and Flatten Down.
 - Bounded undo/redo history batches; Fill Selection uses a 32-edit and 1,048,576-block snapshot limit.
+- Painter maps the heightmap's first-free Y to the actual top surface block for writes, history, and preview.
+- Editor close cancels queued, unsent world edits and history requests and clears movement and resize capture.
+- Brush falloff returns zero outside its radius, with tests for boundary and invalid inputs.
 
 ### Methods and types
 
@@ -36,6 +39,7 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 | `src/lib.rs` | `register` registers the default Right Shift key and M alternate. `client_tick_post` toggles the editor, advances its detached camera, and returns the player when the editor closes. `camera_pose` supplies the observer view. Screen input hooks capture camera movement/look, resize drags, Painter/Fill shortcuts and Ctrl+Z/Ctrl+Y history shortcuts. `player_command` tracks editor sessions, validates elevation, paint, fill and history operations, applies block runs and performs the server-side camera return. `history_edit` converts stored block changes into a bulk edit. `render_level_stage` draws the live brush footprints and selection outline. `screen_render_post` draws the docks. Screen mouse hooks route tool/options clicks, resize the docks, and keep editor mouse input from reaching normal gameplay. |
 | `src/ui.rs` | `draw_editor` draws the Axiom-inspired menu/dock layout, 34-tool icon grid, tabs, collapsible sections, and Selection/Elevation controls. `PanelState` tracks the selected tab, collapsed sections and Elevation dropdown. `panel_widths` supplies initial dock sizes. `tool_at` and `right_action` map dock clicks to tools, radius, mode, tab, and collapse actions. `panel_contains` identifies dock input regions. Vector glyphs are drawn by category without bundling Axiom assets. |
 | `core::selection` | `BlockPos::new`, `Selection::new`, `Selection::bounds`, `SelectionBounds::contains`, and `SelectionBounds::volume` define inclusive block-space selections. |
+| `core::surface` | `surface_top_block_y` converts a heightmap's first-free Y coordinate to the top surface block coordinate. |
 | `core::brush` | `BrushShape::contains` tests an integer offset against a sphere, cube, or cylinder. `Falloff::weight` returns a bounded brush weight. |
 | `core::elevation` | `apply_elevation` computes a new height for one sample using the selected mode, strength, radius, distance, and falloff. |
 | `core::history` | `EditHistory::new` / `with_limits`, `record`, `undo`, `redo`, `next_undo`, `next_redo`, `can_undo`, and `can_redo` manage entry- and change-bounded batches. `BlockChange` stores a position and before/after values. |
@@ -43,7 +47,7 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 
 ## Roadmap
 
-The complete port sequence, grouped by shared foundations and Axiom feature systems, is maintained in [docs/AXIOM_PORT.md](docs/AXIOM_PORT.md). Fill Selection now records real before/after states and supports bounded undo/redo. The next implementation block is clipboard: copying full block-state volumes, cut/paste and transforms. Feature validation is deferred until the port has a substantial playable slice.
+The complete port sequence, grouped by shared foundations and editor feature systems, is maintained in [docs/AXIOM_PORT.md](docs/AXIOM_PORT.md). Fill Selection and Painter record before/after states and support bounded undo/redo. The next implementation block is the reusable Brush Engine and Selection fundamentals; after that, finish Elevation's continuous strokes, settings, preview, smoothing, and history. Feature validation is deferred until the user runs the game.
 
 ## Work completed in this checkout
 
@@ -59,6 +63,8 @@ The complete port sequence, grouped by shared foundations and Axiom feature syst
 - Added server-validated Fill Selection using the main-hand block, with inclusive volume bounds and size limits.
 - Connected Fill Selection to bounded per-player undo/redo history with Ctrl+Z/Ctrl+Y and state-conflict checks.
 - Added Painter for the loaded surface with a circular footprint preview and held-block palette; Painter operations share the same undo/redo history.
+- Audited the architecture and pinned SDK in `docs/ARCHITECTURE_AUDIT.md`; documented behavior and open questions in `docs/BEHAVIOR_RESEARCH.md`.
+- Corrected Painter's surface Y mapping, bounded falloff to the brush radius, and canceled queued operations and input capture when the editor closes.
 - Added this project summary and repository overview.
 
 ## Current limitation
