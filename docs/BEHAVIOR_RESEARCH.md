@@ -68,6 +68,14 @@ This log records behavior established from the Rust source and the pinned Horizo
 - **Inference:** The previous pointer/view-ray mismatch explains the reported preview offset and clicks appearing inert when the center ray missed or diverged from the pointer. The source does not prove that the screen hook fired for the user's particular runtime press.
 - **Unknown / game test required:** Cursor-ray parity across GUI scales, modified FOV/shaders, camera changes and edge coordinates; user confirmation that Painter/Elevation/Selection now respond in-game.
 
+### Selection confirmation and editor input lifecycle
+
+- **SDK-confirmed:** `ClientHost::playing()` means gameplay with nothing over the world. A client mod screen is an overlay and must be serviced before using that gate.
+- **Source-confirmed:** Editor input, queued Fill, camera movement and Right Shift close requests are processed by `client_tick_post`. The editor screen now takes priority over the `playing()` early return, which previously prevented those queues from draining while the overlay was open.
+- **Source-confirmed:** Escape remains captured so Right Shift is the close control. Right Shift is captured by the screen key hook and the next client tick closes the screen and returns the player to the editor camera position.
+- **Source-confirmed:** Movement key press/release events are tracked while the editor screen is open; the detached camera advances on subsequent client ticks.
+- **Source-confirmed:** Selection now has two phases. The second corner fixes the preview; Enter or keypad Enter confirms it. F queues Fill only for a confirmed selection, then the client tick sends the command to the server.
+
 ## Brush Engine and SelectionSet
 
 - **Source-confirmed:** `BrushConfig` samples integer block positions at their centers in world coordinates, transforms to local coordinates by inverse yaw/pitch/roll, and evaluates Sphere/Cube/Cylinder boundaries with independent axis radii. Two-dimensional sampling ignores local Y; three-dimensional sampling uses it.

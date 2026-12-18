@@ -178,8 +178,14 @@ pub fn draw_editor(
             false,
         );
         draw.text(
-            "F  Fill with held block",
+            "Enter  Confirm selection",
             [12.0, options_y + 158.0],
+            0xFF65DCA4,
+            false,
+        );
+        draw.text(
+            "F  Fill with held block",
+            [12.0, options_y + 180.0],
             0xFF65DCA4,
             false,
         );

@@ -74,7 +74,7 @@ The complete port sequence, grouped by shared foundations and editor feature sys
 - Added `BrushConfig`, deterministic world-space sampling/enumeration, interpolated `BrushStroke`, and bounded `SelectionSet` boolean/transform operations.
 - Investigated and corrected the camera-center versus cursor-ray mismatch in tool input, preview, and Target Info; runtime verification remains pending.
 - Corrected the horizontal pointer-ray basis, added movement key tracking via Horizon's window input hook, made Right Shift close the editor while Escape is captured, and added a live first-corner selection preview.
-- Enabled Fill from F whenever a completed selection exists; added independent clipped scrolling for both side panels and reduced their minimum width to 132 GUI pixels.
+- Added Enter-confirmed selections, Fill from F, and independent clipped scrolling for both side panels; reduced their minimum width to 132 GUI pixels. Editor ticks now run while its overlay is open so movement and queued edits can be processed.
 - Added this project summary and repository overview.
 
 ## Current limitation

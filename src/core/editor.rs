@@ -226,6 +226,7 @@ pub struct EditorState {
     pub active_tool: ActiveTool,
     first_corner: Option<BlockPos>,
     second_corner: Option<BlockPos>,
+    selection_confirmed: bool,
 }
 
 impl EditorState {
@@ -236,13 +237,31 @@ impl EditorState {
     pub fn set_first_corner(&mut self, pos: BlockPos) {
         self.first_corner = Some(pos);
         self.second_corner = None;
+        self.selection_confirmed = false;
     }
 
     pub fn set_second_corner(&mut self, pos: BlockPos) {
         self.second_corner = Some(pos);
+        self.selection_confirmed = false;
+    }
+
+    pub fn second_corner(&self) -> Option<BlockPos> {
+        self.second_corner
+    }
+
+    pub fn confirm_selection(&mut self) -> bool {
+        if self.first_corner.is_some() && self.second_corner.is_some() {
+            self.selection_confirmed = true;
+            true
+        } else {
+            false
+        }
     }
 
     pub fn selection(&self) -> Option<SelectionBounds> {
+        if !self.selection_confirmed {
+            return None;
+        }
         Some(Selection::new(self.first_corner?, self.second_corner?).bounds())
     }
 }

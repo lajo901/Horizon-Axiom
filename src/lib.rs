@@ -311,11 +311,12 @@ impl Hooks for Mod {
     }
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
-        if !host.playing() {
+        let editor_open = host.mod_screen() == Some(MOD_ID);
+        if !editor_open && !host.playing() {
             return;
         }
         let right_shift = host.consume_click(MOD_ID, OPEN_EDITOR);
-        if host.mod_screen() == Some(MOD_ID) {
+        if editor_open {
             let close_requested = std::mem::take(
                 &mut *self
                     .close_requested
@@ -584,8 +585,24 @@ impl Hooks for Mod {
             return mod_api::Flow::Cancel;
         }
         if host.mod_screen() == Some(MOD_ID) && event.key == "key.keyboard.right.shift" {
+            if !event.repeat {
+                *self
+                    .close_requested
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()) = true;
+            }
             event.cancelled = true;
             return mod_api::Flow::Cancel;
+        }
+        if host.mod_screen() == Some(MOD_ID) {
+            if let Some(key) = movement_key(event.key) {
+                self.movement_keys
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(key);
+                event.cancelled = true;
+                return mod_api::Flow::Cancel;
+            }
         }
         if host.mod_screen() == Some(MOD_ID)
             && event.modifiers & 2 != 0
@@ -602,6 +619,23 @@ impl Hooks for Mod {
                 });
             event.cancelled = true;
             return mod_api::Flow::Cancel;
+        }
+        if host.mod_screen() == Some(MOD_ID)
+            && !event.repeat
+            && matches!(
+                event.key,
+                "key.keyboard.enter" | "key.keyboard.keypad.enter"
+            )
+        {
+            let confirmed = self
+                .editor
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .confirm_selection();
+            if confirmed {
+                event.cancelled = true;
+                return mod_api::Flow::Cancel;
+            }
         }
         if host.mod_screen() == Some(MOD_ID) && event.key == "key.keyboard.f" && !event.repeat {
             let editor = self.editor.lock().unwrap_or_else(|p| p.into_inner());
@@ -640,9 +674,19 @@ impl Hooks for Mod {
 
     fn screen_key_released_pre(
         &self,
-        _: &dyn ClientHost,
-        _: &mut ScreenKeyReleasedPreEvent<'_>,
+        host: &dyn ClientHost,
+        event: &mut ScreenKeyReleasedPreEvent<'_>,
     ) -> mod_api::Flow {
+        if host.mod_screen() == Some(MOD_ID) {
+            if let Some(key) = movement_key(event.key) {
+                self.movement_keys
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(key);
+                event.cancelled = true;
+                return mod_api::Flow::Cancel;
+            }
+        }
         mod_api::Flow::Continue
     }
 
@@ -1355,9 +1399,15 @@ impl Hooks for Mod {
                 return None;
             }
             let first = editor.first_corner()?;
-            let hit = self.current_cursor_block(host)?;
-            Some(core::Selection::new(first, core::BlockPos::new(hit[0], hit[1], hit[2])).bounds())
+            let endpoint = if let Some(second) = editor.second_corner() {
+                second
+            } else {
+                let hit = self.current_cursor_block(host)?;
+                core::BlockPos::new(hit[0], hit[1], hit[2])
+            };
+            Some(core::Selection::new(first, endpoint).bounds())
         });
+        let selection_confirmed = editor.selection().is_some();
         let Some(bounds) = preview_bounds else {
             let _ = event.draw.lines(&lines);
             return;
@@ -1397,6 +1447,11 @@ impl Hooks for Mod {
             (2, 6),
             (3, 7),
         ];
+        let selection_color = if selection_confirmed {
+            0xFF53D6C4
+        } else {
+            0xFFFFD166
+        };
         lines.extend(
             edges
                 .into_iter()
@@ -1404,7 +1459,7 @@ impl Hooks for Mod {
                     WorldLine::new(
                         corners[from],
                         corners[to],
-                        0xFF53D6C4,
+                        selection_color,
                         2.0,
                         WorldDepth::Tested,
                     )
