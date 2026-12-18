@@ -178,7 +178,7 @@ pub fn draw_editor(
             false,
         );
         draw.text(
-            "Enter  Confirm selection",
+            "Enter  Confirm / clear",
             [12.0, options_y + 158.0],
             0xFF65DCA4,
             false,

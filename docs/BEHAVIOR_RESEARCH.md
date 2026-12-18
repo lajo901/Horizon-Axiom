@@ -75,6 +75,8 @@ This log records behavior established from the Rust source and the pinned Horizo
 - **Source-confirmed:** Escape remains captured so Right Shift is the close control. Right Shift is captured by the screen key hook and the next client tick closes the screen and returns the player to the editor camera position.
 - **Source-confirmed:** Movement key press/release events are tracked while the editor screen is open; the detached camera advances on subsequent client ticks.
 - **Source-confirmed:** Selection now has two phases. The first corner is LMB and the opposite corner is RMB; the second corner fixes the preview. Enter or keypad Enter confirms it. Backspace cancels and clears the active selection without editing blocks. F queues Fill only for a confirmed selection, then the client tick sends the command to the server.
+- **Source-confirmed:** Repeating Enter while a selection is confirmed clears it. Fill uses the main-hand block's default state when available; an empty/non-block hand falls back to `minecraft:air`.
+- **Source-confirmed:** Camera strafe uses the screen-right basis: at yaw 0, D moves toward negative X and A toward positive X.
 
 ## Brush Engine and SelectionSet
 

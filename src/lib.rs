@@ -449,7 +449,7 @@ impl Hooks for Mod {
                 let movement = self.movement_keys.lock().unwrap_or_else(|p| p.into_inner());
                 let yaw = camera.yaw.to_radians();
                 let forward = [-(yaw.sin() as f64), yaw.cos() as f64];
-                let right = [forward[1], -forward[0]];
+                let right = [-forward[1], forward[0]];
                 let speed = if movement.contains("key.keyboard.left.control") {
                     0.8
                 } else {
@@ -661,11 +661,12 @@ impl Hooks for Mod {
                 .local_held_stack(Hand::Main)
                 .and_then(|stack| host.item_block(stack.item()))
                 .and_then(|block| host.block_state_default(block))
-                .and_then(|state| host.block_state_string(state));
-            let Some(block_state) = block_state else {
-                event.cancelled = true;
-                return mod_api::Flow::Cancel;
-            };
+                .and_then(|state| host.block_state_string(state))
+                .or_else(|| {
+                    host.block_state_id("minecraft:air")
+                        .and_then(|state| host.block_state_string(state))
+                })
+                .unwrap_or_else(|| "minecraft:air".to_owned());
             let dimension = host
                 .camera()
                 .map(|camera| camera.dimension)

@@ -251,7 +251,11 @@ impl EditorState {
 
     pub fn confirm_selection(&mut self) -> bool {
         if self.first_corner.is_some() && self.second_corner.is_some() {
-            self.selection_confirmed = true;
+            if self.selection_confirmed {
+                self.clear_selection();
+            } else {
+                self.selection_confirmed = true;
+            }
             true
         } else {
             false
