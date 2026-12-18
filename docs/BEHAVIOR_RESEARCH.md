@@ -11,13 +11,14 @@ This log records behavior established from the Rust source and the pinned Horizo
 
 ## Editor session and camera
 
-- **Source-confirmed:** Right Shift and M open the editor. Escape follows Horizon's normal screen-close path. Closing returns the player to the observer camera position through a server command.
+- **Source-confirmed:** Right Shift opens or closes the editor. Escape follows Horizon's normal screen-close path. Closing returns the player to the observer camera position through a server command. M is not registered.
 - **Source-confirmed:** While the editor is open, WASD moves the observer camera, Space/Shift move vertically, Ctrl increases movement speed, and middle-button drag changes yaw and pitch.
 - **Source-confirmed:** The two side docks capture mouse input. Their left-button dividers resize them. UI clicks do not reach the active tool.
 - **Source-confirmed:** Closing the editor discards queued, unsent edits and history requests, clears movement keys, and ends a panel resize drag. Edits already sent to the server are not rolled back by closing.
 - **Source-confirmed:** If the editor screen cannot open or the client cannot send the session-open command, startup clears the saved camera and pending input state. A server-side session rejection has no acknowledgement path yet.
 - **Game-observed:** No current-revision game observation is recorded.
 - **Unknown:** Behavior if the server rejects the session-open request after the client successfully queues it, or if the client disconnects during a pending operation.
+- **Game-observed (user-reported; exact build/tool not yet identified):** The active tool preview did not follow the cursor and mouse presses did not trigger it. This requires a separate input/preview integration investigation; Task 003 leaves existing hooks unchanged.
 
 ## Selection
 
@@ -57,6 +58,15 @@ This log records behavior established from the Rust source and the pinned Horizo
 - **Source-confirmed:** Falloff supports Constant, Linear, and Smooth weights. All return zero outside radius; at zero radius, only the center has weight 1. Elevation currently hardcodes Smooth.
 - **Unknown:** Brush orientation, inner radius, masks, continuous strokes, volumetric operation, and brush-shape selection are not implemented.
 
+## Brush Engine and SelectionSet
+
+- **Source-confirmed:** `BrushConfig` samples integer block positions at their centers in world coordinates, transforms to local coordinates by inverse yaw/pitch/roll, and evaluates Sphere/Cube/Cylinder boundaries with independent axis radii. Two-dimensional sampling ignores local Y; three-dimensional sampling uses it.
+- **Source-confirmed:** Configuration rejects non-finite inputs, negative/zero active radii, strength outside 0..=1 and inner radius outside 0..=1. Inner radius is a fraction of the normalized outer boundary. Constant falloff is full only through the inner region, then drops to zero; Linear and Smooth fade to zero at the outer boundary.
+- **Source-confirmed:** Enumeration is sorted x/y/z, unique by construction and rejects bounding boxes that exceed the configured sample cap or integer coordinates. Stroke interpolation spacing is no greater than half the smallest active radius or 0.25 blocks, whichever is smaller; overlaps combine using maximum weight. Stroke centers are an immutable configuration snapshot and cancellation discards them.
+- **Source-confirmed:** `SelectionSet` uses disjoint cuboid regions and avoids eagerly storing block positions. Replace/Add/Subtract/Intersect are exact; Add subtracts existing regions from incoming regions. Iteration is lazy and deterministic. Adjacent regions remain separate. Limits are 256 regions and 1,048,576 blocks; transforms use checked coordinates. `ExplicitBlockSet` supports sparse selections with sorted unique coordinates and the same maximum block count.
+- **Source-confirmed:** Existing Painter, Elevation, Fill, current UI selection, and history do not yet consume the new engine or `SelectionSet`; their algorithms and interactions are unchanged.
+- **Unknown:** The new pure engine has no game-observed integration, preview, or brush UI. Selection UI boolean controls are not implemented.
+
 ## Shared edit operations and history
 
 - **Source-confirmed:** Fill Selection, Painter, and Elevation now create labeled operations scoped to a dimension. Each block change stores its original state, expected current state, and replacement state. The history map is additionally scoped by player ID and cleared when that player logs out.
@@ -88,7 +98,7 @@ This log records behavior established from the Rust source and the pinned Horizo
 
 ## Next research and implementation order
 
-1. Audit shared Brush Engine and Selection requirements against this log and the architecture report.
-2. Build the reusable Brush Engine and finish Selection fundamentals without breaking Fill.
-3. Complete Elevation modes, continuous application, configurable falloff and smoothing, preview, cancellation, and history.
-4. Add the other tools only after recording their behavior and shared requirements.
+1. Investigate the reported cursor-follow and mouse-press failure in the current game build, without conflating it with the unintegrated pure engine.
+2. Integrate the Brush Engine into Painter or Elevation with behavior-preserving tests and single-operation stroke history.
+3. Add UI controls for SelectionSet operations, then complete Elevation modes, configurable falloff, smoothing, preview and continuous strokes.
+4. Add more tools only after recording their behavior and shared requirements.

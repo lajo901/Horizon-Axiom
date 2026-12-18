@@ -13,7 +13,7 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 ### Implemented
 
 - Native Horizon mod manifest, SDK dependency, and English key label.
-- Press **Right Shift** (default) or **M** to open the editor. Escape closes it through Horizon's normal screen behavior.
+- Press **Right Shift** (default) to open or close the editor. Escape closes it through Horizon's normal screen behavior.
 - An Axiom-inspired two-dock editor layout: a compact icon toolbar and tool options on the left, Clipboard/Target Info, Palette, Active Block, History, and World Properties sections on the right. Both dock dividers can be dragged to resize the panels; the world stays visible between them.
 - Opening the editor starts a detached observer camera. WASD moves, Space/Shift move vertically, Ctrl speeds up, and middle-mouse drag looks around. Closing with Escape or the editor key returns the player to the camera position, including in Survival.
 - Editor elevation edits require a server-tracked open editor session; clicks outside the editor are ignored. The server rejects direct elevation requests without that session.
@@ -25,6 +25,8 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 - Fill Selection, Painter, and Elevation record original/expected/replacement states in a bounded per-player, per-dimension history. **Ctrl+Z** undoes and **Ctrl+Y** redoes those edits; history refuses to overwrite a block changed after the recorded operation.
 - Game-independent selection bounds with inclusive coordinates, containment, and checked volume calculation.
 - Sphere, cube, and cylinder brush membership calculations.
+- Reusable brush configuration with fractional centers, per-axis radii, rotation, 2D/3D sampling, inner radius, bounded falloff, deterministic enumeration and interpolated strokes.
+- Multi-region SelectionSet with cuboid boolean operations, lazy iteration, transforms and explicit region/volume limits, plus a bounded sparse ExplicitBlockSet; the existing two-corner selection remains the active UI model.
 - Constant, linear, and smooth falloff weights.
 - Elevation calculation modes: Raise, Lower, Flatten, Flatten Up, and Flatten Down.
 - Bounded undo/redo history batches; Fill Selection uses a 32-edit and 1,048,576-block snapshot limit.
@@ -36,11 +38,11 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 
 | Area | Public methods and behavior |
 | --- | --- |
-| `src/lib.rs` | `register` registers the default Right Shift key and M alternate. `client_tick_post` toggles the editor, advances its detached camera, and returns the player when the editor closes. `camera_pose` supplies the observer view. Screen input hooks capture camera movement/look, resize drags, Painter/Fill shortcuts and Ctrl+Z/Ctrl+Y history shortcuts. `player_command` tracks editor sessions, validates elevation, paint, fill and history operations, and performs the server-side camera return. `HorizonOperationWorld` adapts Horizon block reads, bounds and bulk writes; `Mod::apply_and_record` executes and registers edits with rollback handling. `render_level_stage` draws the live brush footprints and selection outline. `screen_render_post` draws the docks. Screen mouse hooks route tool/options clicks, resize the docks, and keep editor mouse input from reaching normal gameplay. |
+| `src/lib.rs` | `register` registers Right Shift as the editor toggle. `client_tick_post` toggles the editor, advances its detached camera, and returns the player when the editor closes. `camera_pose` supplies the observer view. Screen input hooks capture camera movement/look, resize drags, Painter/Fill shortcuts and Ctrl+Z/Ctrl+Y history shortcuts. `player_command` tracks editor sessions, validates elevation, paint, fill and history operations, and performs the server-side camera return. `HorizonOperationWorld` adapts Horizon block reads, bounds and bulk writes; `Mod::apply_and_record` executes and registers edits with rollback handling. `render_level_stage` draws the live brush footprints and selection outline. `screen_render_post` draws the docks. Screen mouse hooks route tool/options clicks, resize the docks, and keep editor mouse input from reaching normal gameplay. |
 | `src/ui.rs` | `draw_editor` draws the Axiom-inspired menu/dock layout, 34-tool icon grid, tabs, collapsible sections, and Selection/Elevation controls. `PanelState` tracks the selected tab, collapsed sections and Elevation dropdown. `panel_widths` supplies initial dock sizes. `tool_at` and `right_action` map dock clicks to tools, radius, mode, tab, and collapse actions. `panel_contains` identifies dock input regions. Vector glyphs are drawn by category without bundling Axiom assets. |
-| `core::selection` | `BlockPos::new`, `Selection::new`, `Selection::bounds`, `SelectionBounds::contains`, and `SelectionBounds::volume` define inclusive block-space selections. |
+| `core::selection` | `Selection` preserves the UI's inclusive two-corner cuboid. `SelectionSet` stores canonical disjoint cuboids and supports boolean operations, lazy iteration and checked expand/shrink/offset. |
 | `core::surface` | `surface_top_block_y` converts a heightmap's first-free Y coordinate to the top surface block coordinate. |
-| `core::brush` | `BrushShape::contains` tests an integer offset against a sphere, cube, or cylinder. `Falloff::weight` returns a bounded brush weight. |
+| `core::brush` / `core::brush_engine` | `BrushConfig::sample` evaluates world-space block centers under shape, orientation, inner radius and falloff. `enumerate` returns sorted affected blocks within a cap; `BrushStroke` interpolates centers and merges overlaps by maximum weight. |
 | `core::elevation` | `apply_elevation` computes a new height for one sample using the selected mode, strength, radius, distance, and falloff. |
 | `core::operation` | `PlannedOperation` validates unique coordinates and loaded block states before producing an `EditOperation`. Each `BlockChange` stores the original, expected current, and replacement states. `execute_operation` handles Apply/Undo/Redo and attempts a safe rollback after partial writes. |
 | `core::history` | `EditHistory::new` / `with_limits`, `record`, `take_undo` / `take_redo`, `complete_undo` / `complete_redo`, restore operations, and availability checks manage bounded operation stacks. Oversized history entries return an explicit error. |
@@ -48,7 +50,7 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 
 ## Roadmap
 
-The complete port sequence, grouped by shared foundations and editor feature systems, is maintained in [docs/AXIOM_PORT.md](docs/AXIOM_PORT.md). Fill Selection, Painter, and Elevation use the shared operation and bounded history system. Task 002 is complete; Brush Engine work should begin only in the next task, alongside Selection fundamentals, followed by the remaining Elevation work. Feature validation is deferred until the user runs the game.
+The complete port sequence, grouped by shared foundations and editor feature systems, is maintained in [docs/AXIOM_PORT.md](docs/AXIOM_PORT.md). Task 003 provides a reusable Brush Engine and SelectionSet; existing Painter, Elevation and Fill paths remain on their current algorithms. The next work should integrate the engine into Painter or Elevation only with an explicit behavior-preserving plan, then add missing Selection UI interactions. Feature validation is deferred until the user runs the game.
 
 ## Work completed in this checkout
 
@@ -67,6 +69,7 @@ The complete port sequence, grouped by shared foundations and editor feature sys
 - Audited the architecture and pinned SDK in `docs/ARCHITECTURE_AUDIT.md`; documented behavior and open questions in `docs/BEHAVIOR_RESEARCH.md`.
 - Corrected Painter's surface Y mapping, bounded falloff to the brush radius, and canceled queued operations and input capture when the editor closes.
 - Added the shared planning, validation, execution, rollback, and history path for Fill Selection, Painter, and all Elevation modes.
+- Added `BrushConfig`, deterministic world-space sampling/enumeration, interpolated `BrushStroke`, and bounded `SelectionSet` boolean/transform operations.
 - Added this project summary and repository overview.
 
 ## Current limitation

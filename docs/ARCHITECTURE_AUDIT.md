@@ -42,8 +42,8 @@ flowchart TD
 | Input routing in `src/lib.rs` | Screen key, mouse press/release and drag hooks route panel, camera and tool input. | Press queues one-shot Selection/Elevation/Painter actions; there is no continuous stroke state. Queued work is canceled on editor close; switching tools does not cancel a queued click. Mouse releases are captured for all three buttons. |
 | `src/ui.rs` | `draw_editor`, `tool_at`, `right_action`, `panel_contains`, `panel_widths`; draws both docks, 34 icon cells, tool options, tabs and sections. | Draw code and hit regions duplicate layout constants. Only Elevation dropdown, radius, tabs, collapse and tool cells are interactive. Top menu, clipboard, palette, active block, history and world properties are largely static. |
 | `core::editor` | `ActiveTool`, `ToolCategory`, `ToolDefinition`, `TOOL_CATALOG`, and two-corner `EditorState`. | Catalog stores only a boolean `implemented`; it has no settings, lifecycle, activation/deactivation, preview or operation contract. Three tools are marked implemented even though they are partial. |
-| `core::selection` | Inclusive `BlockPos`, `Selection`, normalized `SelectionBounds`, containment and checked volume. | Pure and reusable. Only a single axis-aligned cuboid is representable; no clear, set operations, shape iterator or mask. |
-| `core::brush` | Sphere/cube/cylinder membership and Constant/Linear/Smooth weights. | Pure and reusable but not wired into a shared tool engine. Constant falloff currently returns full weight outside the radius. |
+| `core::selection` | Inclusive `Selection`, normalized bounds plus bounded `SelectionSet` with exact cuboid booleans, lazy iteration and checked transforms. | Pure; the existing UI still uses one cuboid. Region representation is exact but adjacent boxes are not merged. Explicit block sets and masks are absent. |
+| `core::brush` / `core::brush_engine` | Legacy integer membership and weights plus `BrushConfig`, world-space sample/enumeration and `BrushStroke`. | Pure and tested, but existing Painter/Elevation still use their current loops. Stroke overlap uses maximum weight; arbitrary stroke-to-world editing is not wired. |
 | `core::elevation` | Five modes, names used in commands, and a one-sample `apply_elevation`. | Pure and reusable. Caller hardcodes strength and Smooth falloff. No stroke/rate/smoothing/height settings. |
 | `core::operation` | `PlannedOperation`, `EditOperation`, `BlockChange`, `OperationWorld`, and `execute_operation` model dimension-scoped planning, validation, execution and rollback. | Pure apart from the `OperationWorld` adapter. Each change stores original, expected and replacement states. The SDK API exposes a dimension identifier but no stable save UUID here; player ID and logout cleanup scope the history map. |
 | `core::history` | Stores whole operations on bounded undo/redo stacks and moves entries through an in-flight transition without cloning them. | Pure and reusable. Fill, Painter and Elevation use it. Oversized entries return an error. Limits count operations and block changes, not exact heap bytes; no persistence or stroke grouping. |
@@ -52,7 +52,7 @@ flowchart TD
 
 ## Verified feature state
 
-- Editor toggle keys: Right Shift and M. A custom screen is opened and a detached camera pose is supplied while it remains open.
+- Editor toggle key: Right Shift. M is no longer registered. A custom screen is opened and a detached camera pose is supplied while it remains open.
 - Left/right docks are drawn; their borders can be resized. WASD, Space, Shift, Ctrl and middle drag are routed to camera movement/look.
 - Selection stores two block positions, derives inclusive bounds and draws a cuboid outline. LMB starts/replaces the first corner; RMB sets the second.
 - Elevation has five mode values, radius 1–32, one click per operation and a world preview. The current server write is one surface-layer change per affected column; it is not a continuous stroke. All modes are recorded in shared history.
@@ -112,10 +112,10 @@ Fill checks every position by calling `LevelRef::block_state` once per block on 
 
 ### A-06 — Brush radius/falloff contract is incomplete — Important (resolved)
 
-`BrushShape::contains` is not used by Painter or Elevation. `Falloff::Constant::weight` returns 1 for every finite nonnegative distance, including distances outside `radius`. Current Elevation happens to hardcode Smooth; future tools using Constant can exceed their intended radius unless they add a second membership check.
+`BrushShape::contains` is not used by Painter or Elevation. The new `BrushConfig::sample` combines shape, boundary and falloff; legacy callers still invoke falloff separately.
 
 - Affected: `src/core/brush.rs`, `src/core/elevation.rs`, future brush consumers.
-- Resolution: every falloff now returns zero beyond radius, preserves the zero-radius center behavior, and has boundary/invalid-input tests. Brush consumers still need to combine shape membership and falloff explicitly.
+- Resolution: every falloff now returns zero beyond radius, preserves the zero-radius center behavior, and has boundary/invalid-input tests. The reusable sampler also combines shape and falloff; existing tools have not been migrated.
 - Breaking: values outside radius change from 1 to 0, which is the expected bounded-brush contract.
 - Verification: tests for all falloffs at center, inside, boundary, outside, zero radius and invalid inputs.
 
@@ -148,12 +148,12 @@ Clipboard says Ctrl+C, but there is no Ctrl+C handler. Most top-menu labels, cli
 
 ### A-10 — Limited automated tests and no persisted editor settings — Important (partially resolved)
 
-The initial repository had no tests. Editor state/radius/mode/panel sizes/history are in-memory `Mutex` fields. The stabilization work now has 19 unit tests across surface mapping, brush falloff, operation validation/execution, history transitions/limits, and partial rollback. UI, input, and real Horizon integration tests remain absent.
+The initial repository had no tests. Editor state/radius/mode/panel sizes/history are in-memory `Mutex` fields. Pure tests cover surface mapping, brush falloff/configuration/sampling/strokes, selection booleans/transforms, operation validation/execution, history transitions/limits, and partial rollback. UI, input, and real Horizon integration tests remain absent.
 
 - Affected: core modules, `Mod`, settings/storage integration.
 - Recommendation: continue adding focused core tests. Investigate Horizon's supported settings/storage surfaces before selecting persistence; do not serialize process-local `BlockState` IDs.
 - Breaking: no.
-- Verification: `cargo test` runs 19 unit tests; later restart-persistence test only if/when settings are implemented.
+- Verification: unit tests cover core algorithms and operations; later restart-persistence test only if/when settings are implemented.
 
 ### A-11 — Repeated preview work and duplicated geometry — Optional
 
@@ -188,7 +188,7 @@ Elevation and Painter rebuild a circle of columns and issue a client surface-hei
 
 - `cargo fmt` — passed.
 - `cargo check` — passed against the repository's pinned local Horizon SDK and native mod manifest.
-- `cargo test` — passed: 19 unit tests, 0 failures; no doctests are defined.
+- `cargo test` — passed: 33 unit tests, 0 failures; no doctests are defined.
 - `git diff --check` — passed after the final documentation update.
 - The Horizon launcher and game were not started, so no in-game behavior is claimed as validated.
 
@@ -199,6 +199,14 @@ Elevation and Painter rebuild a circle of columns and issue a client surface-hei
 3. **Done:** Bound falloff outside the brush and add core tests. (Behavior correction; `src/core/brush.rs`.)
 4. **Partially done:** Correct inaccurate history labels; tool completion status and other static placeholders still need follow-up. (No API break; `src/ui.rs`, docs.)
 5. **Done:** Define the shared operation representation, connect Fill/Painter/Elevation to history, and cover partial-write rollback. (Internal; `core::operation`, `core::history`, hooks; unit tests.)
-6. Next task: build the Brush Engine and Selection fundamentals. Finish Elevation's continuous strokes and remaining settings after that task.
+6. **Done:** Add reusable pure Brush Engine and bounded multi-region SelectionSet foundations. Existing world tools remain unchanged; integration is a later task.
+
+### Task 003 verification
+
+- `cargo fmt` — passed.
+- `cargo check` — passed against the pinned local Horizon SDK.
+- `cargo test` — passed: 33 unit tests, 0 failures; no doctests are defined.
+- `git diff --check` — run after final documentation updates.
+- No game or launcher was started.
 
 No in-game validation is claimed. The master plan and behavior log are separate references; neither grants permission to copy Axiom code, assets or implementation details.

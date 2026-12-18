@@ -15,7 +15,6 @@ use std::{
 
 const MOD_ID: &str = "axiom_horizon";
 const OPEN_EDITOR: &str = "open_editor";
-const OPEN_EDITOR_RIGHT_SHIFT: &str = "open_editor_right_shift";
 
 struct Mod {
     editor: Mutex<core::EditorState>,
@@ -294,11 +293,6 @@ impl Hooks for Mod {
                 .label("key.axiom_horizon.open_editor")
                 .context(KeyConflictContext::InGame),
         );
-        registrar.register_key_mapping(
-            KeyRegistration::new(OPEN_EDITOR_RIGHT_SHIFT, "key.keyboard.m")
-                .label("key.axiom_horizon.open_editor_alt")
-                .context(KeyConflictContext::InGame),
-        );
     }
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
@@ -306,9 +300,8 @@ impl Hooks for Mod {
             return;
         }
         let right_shift = host.consume_click(MOD_ID, OPEN_EDITOR);
-        let m_key = host.consume_click(MOD_ID, OPEN_EDITOR_RIGHT_SHIFT);
         if host.mod_screen() == Some(MOD_ID) {
-            if right_shift || m_key {
+            if right_shift {
                 self.cancel_pending_work();
                 let camera = self.camera.lock().unwrap_or_else(|p| p.into_inner()).take();
                 host.mod_screen_close(MOD_ID);
@@ -482,7 +475,7 @@ impl Hooks for Mod {
             ));
             return;
         }
-        if !right_shift && !m_key {
+        if !right_shift {
             return;
         }
         if let Some(camera) = host.camera() {
