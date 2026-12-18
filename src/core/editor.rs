@@ -245,6 +245,16 @@ impl EditorState {
         self.selection_confirmed = false;
     }
 
+    pub fn add_selection_click(&mut self, pos: BlockPos) {
+        if self.first_corner.is_none() || self.second_corner.is_some() {
+            self.first_corner = Some(pos);
+            self.second_corner = None;
+            self.selection_confirmed = false;
+        } else {
+            self.set_second_corner(pos);
+        }
+    }
+
     pub fn second_corner(&self) -> Option<BlockPos> {
         self.second_corner
     }

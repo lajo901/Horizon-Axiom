@@ -12,7 +12,7 @@ This log records behavior established from the Rust source and the pinned Horizo
 ## Editor session and camera
 
 - **Source-confirmed:** Right Shift opens or closes the editor. Escape follows Horizon's normal screen-close path. Closing returns the player to the observer camera position through a server command. M is not registered.
-- **Source-confirmed:** While the editor is open, WASD moves the observer camera, Space/Shift move vertically, Ctrl increases movement speed, and middle-button drag changes yaw and pitch.
+- **Source-confirmed:** While the editor is open, WASD moves the observer camera, Space/Shift move vertically, Ctrl increases movement speed, and right-button drag changes yaw and pitch.
 - **Source-confirmed:** The two side docks capture mouse input. Their left-button dividers resize them. UI clicks do not reach the active tool.
 - **Source-confirmed:** Closing the editor discards queued, unsent edits and history requests, clears movement keys, and ends a panel resize drag. Edits already sent to the server are not rolled back by closing.
 - **Source-confirmed:** If the editor screen cannot open or the client cannot send the session-open command, startup clears the saved camera and pending input state. A server-side session rejection has no acknowledgement path yet.
@@ -22,11 +22,11 @@ This log records behavior established from the Rust source and the pinned Horizo
 
 ## Selection
 
-- **Source-confirmed:** Selection is the default two-corner inclusive cuboid. LMB sets/replaces the first corner and clears the second; RMB sets the second corner. Bounds normalize either corner order. A wireframe cuboid shows the selected volume.
+- **Source-confirmed:** Selection is the default two-corner inclusive cuboid. The first LMB sets corner one, the second LMB sets corner two, and the third LMB starts a new selection. Bounds normalize either corner order. A wireframe cuboid shows the selected volume.
 - **Source-confirmed:** Selection remains stored when changing tools; the outline is rendered whenever a completed selection exists, not only while Selection is active.
 - **Source-confirmed:** F fills a completed selection with the default block state of the main-hand item. Fill is bounded to 1,048,576 blocks and 65,536 columns, validates dimension, bounds, and loaded blocks, and is recorded in bounded undo/redo history.
 - **Source-confirmed:** Ctrl+Z and Ctrl+Y request Undo and Redo while the editor is open. Conflicts leave history intact if a target block no longer has the expected state.
-- **Mouse lifecycle:** Both selection corners are recorded on button press. Release performs no selection action and is captured. There is no drag selection, selection-clear shortcut, add/subtract/intersect mode, or selection mask.
+- **Mouse lifecycle:** Both selection corners are recorded on LMB press. RMB is reserved for camera look. Release performs no selection action and is captured. There is no drag selection, add/subtract/intersect mode, or selection mask.
 - **Preview:** The preview is an axis-aligned cuboid outline at block boundaries. Fill has no separate per-block change preview.
 - **Cancel:** Closing clears queued, unsent Fill requests. It does not clear the selection or undo already applied edits.
 - **Edge cases:** Fill has no game-independent region reader in the pinned SDK and scans individual block positions before its bulk write. The maximum-size scan may be expensive. Unloaded or unavailable blocks reject the operation.
@@ -34,8 +34,8 @@ This log records behavior established from the Rust source and the pinned Horizo
 
 ## Elevation
 
-- **Source-confirmed:** Radius is configurable from 1 to 32 blocks. Modes are Raise, Lower, Flatten, Flatten Up, and Flatten Down. LMB uses the selected mode; RMB always uses Lower.
-- **Source-confirmed:** Each press queues one edit. On the next client tick, it is sent to the server. The clicked block and button are captured on press; the current radius and selected mode are read when the queue drains. The server reads loaded surface columns and writes at most one surface block per affected column. The operation uses strength 1 and Smooth falloff, so this is not a continuous stroke and currently has no configurable strength or falloff.
+- **Source-confirmed:** Radius is configurable from 1 to 32 blocks. Modes are Raise, Lower, Flatten, Flatten Up, and Flatten Down. LMB uses the selected mode; RMB is reserved for camera look.
+- **Source-confirmed:** Each LMB press queues one edit. On the next client tick, it is sent to the server. The clicked block is captured on press; the current radius and selected mode are read when the queue drains. The server reads loaded surface columns and writes at most one surface block per affected column. The operation uses strength 1 and Smooth falloff, so this is not a continuous stroke and currently has no configurable strength or falloff.
 - **Source-confirmed:** The target height comes from the block under the cursor ray plus one. Flatten variants move toward that target. Elevation operations are now included in the same bounded Undo/Redo history as Fill and Painter.
 - **Preview:** While Elevation is active, the preview samples the circular horizontal footprint against client surface heights. It draws only cells where the selected mode predicts a height change; colors vary by mode. Preview and edits are limited to loaded columns.
 - **Mouse lifecycle:** Press applies/queues the action; release is captured and does not repeat or extend it. There is no interpolation between pointer positions.
@@ -63,8 +63,8 @@ This log records behavior established from the Rust source and the pinned Horizo
 - **Source-confirmed:** The custom editor screen is checked by `host.mod_screen()`. Its press hook reads `ScreenView.mouse` and `ScreenView.rect` in GUI pixels; panel hits and resize dividers consume clicks. Screen hooks use GLFW numbering: LMB 0, RMB 1, MMB 2.
 - **Source-confirmed:** Before Task 004, preview, Target Info and tool clicks called `view_hit()`, the camera-view block hit that takes no pointer coordinate. The detached camera and free GUI cursor are independent; consequently preview followed the view center.
 - **SDK-confirmed:** `ClientHost::cursor()` uses the same logical GUI pixels; `ScreenView.rect` supplies the GUI viewport. `Camera` supplies position/yaw/pitch/FOV/far distance. `LevelRef::clip` accepts a world-space ray and outline/collider choice, does not load chunks, and may return `None` for unloaded columns or invalid/traversal-limited rays.
-- **Source-confirmed:** Current code builds a normalized ray from cursor position and camera yaw/pitch/FOV, then calls client `LevelRef::clip` with outline blocks and no fluids. Preview, Target Info and LMB/RMB tool actions share this target calculation. Preview is suppressed over the editor docks.
-- **Source-confirmed:** LMB queues Selection first corner, current Elevation mode, or Painter when a held placeable block exists. RMB queues Selection second corner or Elevation Lower. MMB does not edit; its drag changes camera orientation. A no-hit click is canceled by the editor screen but queues no operation.
+- **Source-confirmed:** Current code builds a normalized ray from cursor position and camera yaw/pitch/FOV, then calls client `LevelRef::clip` with outline blocks and no fluids. Preview, Target Info and LMB tool actions share this target calculation. Preview is suppressed over the editor docks.
+- **Source-confirmed:** LMB queues a Selection corner, the current Elevation mode, or Painter when a held placeable block exists. RMB drag changes camera orientation and never queues an edit. MMB is captured and unused. A no-hit click is canceled by the editor screen but queues no operation.
 - **Inference:** The previous pointer/view-ray mismatch explains the reported preview offset and clicks appearing inert when the center ray missed or diverged from the pointer. The source does not prove that the screen hook fired for the user's particular runtime press.
 - **Unknown / game test required:** Cursor-ray parity across GUI scales, modified FOV/shaders, camera changes and edge coordinates; user confirmation that Painter/Elevation/Selection now respond in-game.
 
@@ -74,9 +74,9 @@ This log records behavior established from the Rust source and the pinned Horizo
 - **Source-confirmed:** Editor input, queued Fill, camera movement and Right Shift close requests are processed by `client_tick_post`. The editor screen now takes priority over the `playing()` early return, which previously prevented those queues from draining while the overlay was open.
 - **Source-confirmed:** Escape remains captured so Right Shift is the close control. Right Shift is captured by the screen key hook and the next client tick closes the screen and returns the player to the editor camera position.
 - **Source-confirmed:** Movement key press/release events are tracked while the editor screen is open; the detached camera advances on subsequent client ticks.
-- **Source-confirmed:** Selection now has two phases. The first corner is LMB and the opposite corner is RMB; the second corner fixes the preview. Enter or keypad Enter confirms it. Backspace cancels and clears the active selection without editing blocks. F queues Fill only for a confirmed selection, then the client tick sends the command to the server.
+- **Source-confirmed:** Selection corners are set by consecutive LMB presses; the third press starts over. Enter or keypad Enter confirms it. Pressing Enter again clears the active selection. Backspace cancels and clears it without editing blocks. F queues Fill only for a confirmed selection, then the client tick sends the command to the server.
 - **Source-confirmed:** Repeating Enter while a selection is confirmed clears it. Fill uses the main-hand block's default state when available; an empty/non-block hand falls back to `minecraft:air`.
-- **Source-confirmed:** Camera strafe uses the screen-right basis: at yaw 0, D moves toward negative X and A toward positive X.
+- **Source-confirmed:** Camera strafe uses the screen-right basis: at yaw 0, D moves toward negative X and A toward positive X. RMB drag rotates the camera; MMB is unused.
 
 ## Brush Engine and SelectionSet
 

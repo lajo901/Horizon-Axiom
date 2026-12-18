@@ -142,7 +142,6 @@ struct EditorCamera {
 
 #[derive(Clone, Copy)]
 struct PendingElevation {
-    button: i32,
     block: [i32; 3],
 }
 
@@ -363,11 +362,6 @@ impl Hooks for Mod {
                         .elevation_mode
                         .lock()
                         .unwrap_or_else(|p| p.into_inner());
-                    let mode = if pending.button == 1 {
-                        core::ElevationMode::Lower
-                    } else {
-                        selected_mode
-                    };
                     let command = format!(
                         "/axiom_horizon_elevate {} {} {} {} {} {}",
                         dimension,
@@ -375,7 +369,7 @@ impl Hooks for Mod {
                         pending.block[2],
                         pending.block[1] + 1,
                         radius,
-                        mode.command_name()
+                        selected_mode.command_name()
                     );
                     if let Err(error) = host.send_chat(&command) {
                         let _ = host
@@ -723,7 +717,7 @@ impl Hooks for Mod {
                 return mod_api::Flow::Cancel;
             }
         }
-        if host.mod_screen() == Some(MOD_ID) && event.button == 2 {
+        if host.mod_screen() == Some(MOD_ID) && event.button == 1 {
             if let Some(camera) = self
                 .camera
                 .lock()
@@ -1524,7 +1518,7 @@ impl Hooks for Mod {
         if x <= left {
             let mut state = self.panel_state.lock().unwrap_or_else(|p| p.into_inner());
             let cell = ((left - 20.0) / 6.0 - 2.0).min(28.0);
-            let content_height = 56.0 + 6.0 * (cell + 2.0) + 10.0 + 230.0;
+            let content_height = 56.0 + 6.0 * (cell + 2.0) + 10.0 + 252.0;
             let max_scroll = (content_height - event.screen.rect[3]).max(0.0);
             state.left_scroll =
                 (state.left_scroll - event.scroll[1] as f32 * 24.0).clamp(0.0, max_scroll);
@@ -1632,17 +1626,14 @@ impl Hooks for Mod {
             event.cancelled = true;
             return mod_api::Flow::Cancel;
         }
-        if event.button == 0 || event.button == 1 {
+        if event.button == 0 {
             match editor.active_tool {
                 core::ActiveTool::Elevation => {
                     if let Some(hit) = cursor_block(host, mouse, rect) {
                         self.pending_edits
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
-                            .push(PendingElevation {
-                                button: event.button,
-                                block: hit,
-                            });
+                            .push(PendingElevation { block: hit });
                     }
                 }
                 core::ActiveTool::Painter if event.button == 0 => {
@@ -1671,11 +1662,7 @@ impl Hooks for Mod {
                 core::ActiveTool::Selection => {
                     if let Some(hit) = cursor_block(host, mouse, rect) {
                         let pos = core::BlockPos::new(hit[0], hit[1], hit[2]);
-                        if event.button == 0 {
-                            editor.set_first_corner(pos);
-                        } else {
-                            editor.set_second_corner(pos);
-                        }
+                        editor.add_selection_click(pos);
                     }
                 }
                 _ => {}

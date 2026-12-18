@@ -115,11 +115,12 @@ pub fn draw_editor(
             );
         }
         draw.text(
-            &format!("LMB {}   RMB Lower", mode.label()),
+            &format!("LMB Apply {}", mode.label()),
             [12.0, options_y + 186.0],
             TEXT,
             false,
         );
+        draw.text("RMB drag to look", [12.0, options_y + 208.0], TEXT, false);
         if panel_state.elevation_menu_open {
             let choices = [
                 crate::core::ElevationMode::Raise,
@@ -163,6 +164,7 @@ pub fn draw_editor(
             TEXT,
             false,
         );
+        draw.text("RMB drag to look", [12.0, options_y + 208.0], TEXT, false);
     } else if active == ActiveTool::Selection {
         draw.text("Select two corners", [12.0, options_y + 68.0], TEXT, true);
         draw.text(
@@ -172,7 +174,7 @@ pub fn draw_editor(
             false,
         );
         draw.text(
-            "RMB opposite corner",
+            "LMB second; third restarts",
             [12.0, options_y + 122.0],
             0xFFAAB7C3,
             false,
@@ -195,6 +197,7 @@ pub fn draw_editor(
             0xFF65DCA4,
             false,
         );
+        draw.text("RMB drag to look", [12.0, options_y + 224.0], TEXT, false);
     } else {
         draw.text(
             "Tool work is pending",

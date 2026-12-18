@@ -13,16 +13,16 @@ The repository root is the native project, pinned to Horizon build `7ec3f5b46c2c
 ### Implemented
 
 - Native Horizon mod manifest, SDK dependency, and English key label.
-- Press **Right Shift** (default) to open or close the editor. Escape closes it through Horizon's normal screen behavior.
+- Press **Right Shift** (default) to open or close the editor. Escape stays captured while the editor is open.
 - An Axiom-inspired two-dock editor layout: a compact icon toolbar and tool options on the left, Clipboard/Target Info, Palette, Active Block, History, and World Properties sections on the right. Both dock dividers can be dragged to resize the panels; the world stays visible between them.
-- Opening the editor starts a detached observer camera. WASD moves, Space/Shift move vertically, Ctrl speeds up, and middle-mouse drag looks around. Closing with Escape or the editor key returns the player to the camera position, including in Survival.
+- Opening the editor starts a detached observer camera. WASD moves, Space/Shift move vertically, Ctrl speeds up, and right-mouse drag looks around. Closing with Right Shift returns the player to the camera position, including in Survival.
 - Editor elevation edits require a server-tracked open editor session; clicks outside the editor are ignored. The server rejects direct elevation requests without that session.
 - Elevation preview outlines the affected one-block surface cells in world-aligned coordinates while the editor is open and the Elevation tool is active. Raise and lower use distinct colors.
-- Elevation applies the selected Raise, Lower, Flatten, Flatten Up, or Flatten Down mode on left-click; right-click lowers. Each click adjusts one surface layer in a circular brush. It reads the loaded surface and writes complete block states through Horizon's server-side bulk edit API; the default radius is 4 and smooth falloff limits changes near the edge.
+- Elevation applies the selected Raise, Lower, Flatten, Flatten Up, or Flatten Down mode on left-click. Right-mouse drag is reserved for camera look. Each click adjusts one surface layer in a circular brush. It reads the loaded surface and writes complete block states through Horizon's server-side bulk edit API; the default radius is 4 and smooth falloff limits changes near the edge.
 - Painter applies the default block state from the main hand to the loaded top surface inside a circular radius. Its live preview marks affected surface cells; paint edits also enter the bounded undo/redo history.
 - Painter, Elevation, Selection Target Info and their world previews use the actual GUI cursor ray, built from the editor screen coordinates and extracted camera pose. UI panels still capture their own clicks.
-- Left and right clicks in Selection mode capture block hits as the two selection corners. Mouse actions are captured while the tool is active, and the selected volume is outlined in the world with depth-tested lines.
-- Press **F** with a completed selection to fill it with the default state of the block in the main hand. The server checks the editor session, dimension, coordinates, block state and volume before applying the edit; one operation is capped at 1,048,576 blocks and 65,536 columns.
+- Consecutive left clicks in Selection mode set the first and second corners; the third starts a new selection. Enter confirms, a second Enter clears, and Backspace cancels. The selected volume is outlined in the world with depth-tested lines.
+- Press **F** with a confirmed selection to fill it with the default state of the block in the main hand, or air when the hand has no block. The server checks the editor session, dimension, coordinates, block state and volume before applying the edit; one operation is capped at 1,048,576 blocks and 65,536 columns.
 - Fill Selection, Painter, and Elevation record original/expected/replacement states in a bounded per-player, per-dimension history. **Ctrl+Z** undoes and **Ctrl+Y** redoes those edits; history refuses to overwrite a block changed after the recorded operation.
 - Game-independent selection bounds with inclusive coordinates, containment, and checked volume calculation.
 - Sphere, cube, and cylinder brush membership calculations.

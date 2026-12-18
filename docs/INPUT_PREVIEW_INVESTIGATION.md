@@ -77,3 +77,8 @@ Record whether the screen hook fires, whether the cursor ray returns a block, an
 - Selection draws a temporary box from its first corner to the current pointer hit before the second click. LMB sets the first corner; RMB fixes the opposite corner. Enter or keypad Enter confirms it, and Backspace cancels the selection. F submits Fill only for a confirmed selection.
 - `client_tick_post` now processes the open editor before checking `ClientHost::playing()`. Horizon defines `playing()` as gameplay with nothing over the world; the prior early return prevented camera movement, close requests and queued edits from running under the mod screen.
 - Both side panels clip and scroll their content independently. Their minimum width is 132 GUI pixels. The pinned SDK exposes no 2D text scale and no cursor-shape request on `DrawContext`; a small `↔` indicator is drawn over resize dividers, but the native cursor itself cannot change with this SDK.
+
+## Current mouse controls
+
+- Selection uses only LMB: first click sets corner one, second sets corner two, and third begins a new selection. Enter confirms; Enter again clears; Backspace cancels.
+- RMB drag rotates the camera. It does not set selection corners or trigger Elevation edits. Elevation uses LMB with the selected mode, including Lower. MMB is unused.
