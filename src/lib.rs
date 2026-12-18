@@ -637,6 +637,18 @@ impl Hooks for Mod {
                 return mod_api::Flow::Cancel;
             }
         }
+        if host.mod_screen() == Some(MOD_ID)
+            && !event.repeat
+            && event.key == "key.keyboard.backspace"
+            && self
+                .editor
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear_selection()
+        {
+            event.cancelled = true;
+            return mod_api::Flow::Cancel;
+        }
         if host.mod_screen() == Some(MOD_ID) && event.key == "key.keyboard.f" && !event.repeat {
             let editor = self.editor.lock().unwrap_or_else(|p| p.into_inner());
             let bounds = editor.selection();
@@ -1511,7 +1523,7 @@ impl Hooks for Mod {
         if x <= left {
             let mut state = self.panel_state.lock().unwrap_or_else(|p| p.into_inner());
             let cell = ((left - 20.0) / 6.0 - 2.0).min(28.0);
-            let content_height = 56.0 + 6.0 * (cell + 2.0) + 10.0 + 210.0;
+            let content_height = 56.0 + 6.0 * (cell + 2.0) + 10.0 + 230.0;
             let max_scroll = (content_height - event.screen.rect[3]).max(0.0);
             state.left_scroll =
                 (state.left_scroll - event.scroll[1] as f32 * 24.0).clamp(0.0, max_scroll);

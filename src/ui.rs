@@ -184,8 +184,14 @@ pub fn draw_editor(
             false,
         );
         draw.text(
-            "F  Fill with held block",
+            "Backspace  Cancel selection",
             [12.0, options_y + 180.0],
+            0xFF65DCA4,
+            false,
+        );
+        draw.text(
+            "F  Fill with held block",
+            [12.0, options_y + 202.0],
             0xFF65DCA4,
             false,
         );

@@ -74,7 +74,7 @@ This log records behavior established from the Rust source and the pinned Horizo
 - **Source-confirmed:** Editor input, queued Fill, camera movement and Right Shift close requests are processed by `client_tick_post`. The editor screen now takes priority over the `playing()` early return, which previously prevented those queues from draining while the overlay was open.
 - **Source-confirmed:** Escape remains captured so Right Shift is the close control. Right Shift is captured by the screen key hook and the next client tick closes the screen and returns the player to the editor camera position.
 - **Source-confirmed:** Movement key press/release events are tracked while the editor screen is open; the detached camera advances on subsequent client ticks.
-- **Source-confirmed:** Selection now has two phases. The second corner fixes the preview; Enter or keypad Enter confirms it. F queues Fill only for a confirmed selection, then the client tick sends the command to the server.
+- **Source-confirmed:** Selection now has two phases. The first corner is LMB and the opposite corner is RMB; the second corner fixes the preview. Enter or keypad Enter confirms it. Backspace cancels and clears the active selection without editing blocks. F queues Fill only for a confirmed selection, then the client tick sends the command to the server.
 
 ## Brush Engine and SelectionSet
 

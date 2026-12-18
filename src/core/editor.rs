@@ -258,6 +258,14 @@ impl EditorState {
         }
     }
 
+    pub fn clear_selection(&mut self) -> bool {
+        let had_selection = self.first_corner.is_some() || self.second_corner.is_some();
+        self.first_corner = None;
+        self.second_corner = None;
+        self.selection_confirmed = false;
+        had_selection
+    }
+
     pub fn selection(&self) -> Option<SelectionBounds> {
         if !self.selection_confirmed {
             return None;
