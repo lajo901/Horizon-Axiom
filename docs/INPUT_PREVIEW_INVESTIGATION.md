@@ -68,3 +68,11 @@ Source confirms the coordinate-source defect and the no-target silent path. It d
 7. Repeat at another GUI scale, after resizing the window, with a pointer at each viewport edge, with the ray aimed at sky, and where the target column is unloaded.
 
 Record whether the screen hook fires, whether the cursor ray returns a block, and whether the server command is sent for any remaining failure. Do not treat an absent/unloaded ray target as a successful edit.
+
+## Follow-up input fixes
+
+- The horizontal camera basis now points opposite the previous basis. The old ray put the world point on the opposite side of the camera center when the free pointer moved horizontally; the center ray was unaffected. The regression assertion now expects a pointer right of center to steer the ray left in world X for yaw 0.
+- WASD, Space, left Shift and left Control now track physical key press/repeat/release through the SDK's window `input_key` hook. This avoids relying on key events dispatched only to the open screen.
+- Right Shift requests editor close through the same hook. `client_tick_post` performs the camera return and closes the screen; Escape is canceled while the editor is open.
+- Selection draws a temporary box from its first corner to the current pointer hit before the second click. That preview is not stored as a committed selection. F submits Fill for any completed selection, regardless of the currently active tool.
+- Both side panels clip and scroll their content independently. Their minimum width is 132 GUI pixels. The pinned SDK exposes no 2D text scale and no cursor-shape request on `DrawContext`; a small `↔` indicator is drawn over resize dividers, but the native cursor itself cannot change with this SDK.

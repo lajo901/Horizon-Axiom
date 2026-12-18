@@ -11,6 +11,8 @@ pub struct PanelState {
     pub selected_tab: u8,
     pub collapsed: u8,
     pub elevation_menu_open: bool,
+    pub left_scroll: f32,
+    pub right_scroll: f32,
 }
 
 impl PanelState {
@@ -24,8 +26,8 @@ impl PanelState {
 }
 
 pub fn panel_widths(width: f32) -> (f32, f32) {
-    let left = (width * 0.22).clamp(176.0, 260.0);
-    let right = (width * 0.22).clamp(176.0, 260.0);
+    let left = (width * 0.22).clamp(132.0, 260.0);
+    let right = (width * 0.22).clamp(132.0, 260.0);
     (left.min(width * 0.38), right.min(width * 0.38))
 }
 
@@ -37,6 +39,7 @@ pub fn draw_editor(
     sizes: Option<(f32, f32)>,
     panel_state: PanelState,
     target: Option<[i32; 3]>,
+    mouse: [f32; 2],
 ) {
     let [width, height] = draw.size();
     let (default_left, default_right) = panel_widths(width);
@@ -46,6 +49,10 @@ pub fn draw_editor(
     draw.text("AXIOM HORIZON", [12.0, 11.0], 0xFFFFFFFF, true);
     draw.fill([0.0, 34.0, left_w, 1.0], 0xFF080A0D);
     draw.text("Tools", [12.0, 40.0], 0xFFB8C7D8, true);
+
+    let _ = draw.push_clip([0.0, 52.0, left_w, (height - 52.0).max(0.0)]);
+    let _ = draw.push_translation();
+    let _ = draw.translate([0.0, -panel_state.left_scroll]);
 
     let cell = ((left_w - 20.0) / 6.0 - 2.0).min(28.0);
     let grid_x = 8.0;
@@ -184,6 +191,8 @@ pub fn draw_editor(
             false,
         );
     }
+    let _ = draw.pop_translation();
+    let _ = draw.pop_clip();
 
     let right_x = width - right_w;
     draw.fill([left_w, 0.0, width - left_w - right_w, 34.0], 0xFF171C22);
@@ -216,6 +225,9 @@ pub fn draw_editor(
         );
         draw.text(name, [x + 7.0, 11.0], 0xFFFFFFFF, true);
     }
+    let _ = draw.push_clip([right_x, 34.0, right_w, (height - 34.0).max(0.0)]);
+    let _ = draw.push_translation();
+    let _ = draw.translate([0.0, -panel_state.right_scroll]);
     let sections = [
         "Clipboard",
         "Palette",
@@ -242,8 +254,13 @@ pub fn draw_editor(
             y += content_h;
         }
     }
+    let _ = draw.pop_translation();
+    let _ = draw.pop_clip();
     draw.fill([left_w - 2.0, 0.0, 4.0, height], 0xFF34424E);
     draw.fill([right_x - 2.0, 0.0, 4.0, height], 0xFF34424E);
+    if (mouse[0] - left_w).abs() <= 4.0 || (mouse[0] - right_x).abs() <= 4.0 {
+        draw.text("↔", [mouse[0] - 5.0, mouse[1] - 7.0], 0xFFFFFFFF, true);
+    }
 }
 
 fn section(draw: &mut dyn DrawContext, x: f32, y: f32, width: f32, label: &str, collapsed: bool) {
@@ -448,6 +465,8 @@ pub fn tool_at(
     let (left_w, _) = sizes.unwrap_or_else(|| panel_widths(width));
     let cell = ((left_w - 20.0) / 6.0 - 2.0).min(28.0);
     let gx = mouse[0] - 8.0;
+    let mut mouse = mouse;
+    mouse[1] += panel_state.left_scroll;
     let gy = mouse[1] - 56.0;
     if gx >= 0.0 && gy >= 0.0 {
         let col = (gx / (cell + 2.0)) as usize;
@@ -516,6 +535,8 @@ pub fn right_action(
             return Some(UiAction::RightTab(tab));
         }
     }
+    let mut mouse = mouse;
+    mouse[1] += state.right_scroll;
     let heights = [82.0, 68.0, 62.0, 60.0, 118.0];
     let mut y = 42.0;
     for (index, content_h) in heights.into_iter().enumerate() {

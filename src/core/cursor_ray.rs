@@ -45,11 +45,11 @@ pub fn cursor_ray(
         -pitch.sin(),
         yaw.cos() * pitch.cos(),
     ];
-    let right = [yaw.cos(), 0.0, yaw.sin()];
+    let right = [-yaw.cos(), 0.0, -yaw.sin()];
     let up = [
-        forward[1] * right[2] - forward[2] * right[1],
-        forward[2] * right[0] - forward[0] * right[2],
-        forward[0] * right[1] - forward[1] * right[0],
+        right[1] * forward[2] - right[2] * forward[1],
+        right[2] * forward[0] - right[0] * forward[2],
+        right[0] * forward[1] - right[1] * forward[0],
     ];
     let ndc_x = 2.0 * cursor[0] / viewport[0] - 1.0;
     let ndc_y = 1.0 - 2.0 * cursor[1] / viewport[1];
@@ -90,11 +90,11 @@ mod tests {
     }
 
     #[test]
-    fn pointer_offset_and_camera_rotation_change_direction() {
+    fn pointer_offset_follows_screen_right_and_camera_rotation() {
         let center = cursor_ray([0.0; 3], 0.0, 0.0, 90.0, [50.0, 50.0], [100.0, 100.0]).unwrap();
         let right = cursor_ray([0.0; 3], 0.0, 0.0, 90.0, [75.0, 50.0], [100.0, 100.0]).unwrap();
         let rotated = cursor_ray([0.0; 3], 90.0, 0.0, 90.0, [50.0, 50.0], [100.0, 100.0]).unwrap();
-        assert!(right.direction[0] > center.direction[0]);
+        assert!(right.direction[0] < center.direction[0]);
         assert!(rotated.direction[0] < -0.99);
     }
 

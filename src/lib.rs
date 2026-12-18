@@ -3,11 +3,11 @@ mod ui;
 
 use mod_api::{
     self, BlockEdit, BlockRun, CameraPoseEvent, ClientHost, ClientTickPostEvent, ClipBlock,
-    ClipFluid, Hand, Heightmap, Hooks, KeyConflictContext, KeyRegistration, MouseButtonPreEvent,
-    PlayerCommandEvent, PlayerLoggedOutEvent, Registrar, RegistrationContext, RenderLevelStage,
-    RenderLevelStageEvent, ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost, Text, WindowResizeEvent,
-    WorldDepth, WorldLine, WorldQuad,
+    ClipFluid, Hand, Heightmap, Hooks, InputKeyEvent, KeyAction, KeyConflictContext,
+    KeyRegistration, MouseButtonPreEvent, PlayerCommandEvent, PlayerLoggedOutEvent, Registrar,
+    RegistrationContext, RenderLevelStage, RenderLevelStageEvent, ScreenKeyPressedPreEvent,
+    ScreenKeyReleasedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseScrolledPreEvent,
+    ScreenRenderPostEvent, ServerHost, Text, WindowResizeEvent, WorldDepth, WorldLine, WorldQuad,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -24,6 +24,7 @@ struct Mod {
     camera: Mutex<Option<EditorCamera>>,
     sessions: Mutex<HashSet<u128>>,
     movement_keys: Mutex<HashSet<&'static str>>,
+    close_requested: Mutex<bool>,
     pending_edits: Mutex<Vec<PendingElevation>>,
     pending_fills: Mutex<Vec<PendingFill>>,
     pending_paints: Mutex<Vec<PendingPaint>>,
@@ -174,6 +175,7 @@ impl Default for Mod {
             camera: Mutex::new(None),
             sessions: Mutex::new(HashSet::new()),
             movement_keys: Mutex::new(HashSet::new()),
+            close_requested: Mutex::new(false),
             pending_edits: Mutex::new(Vec::new()),
             pending_fills: Mutex::new(Vec::new()),
             pending_paints: Mutex::new(Vec::new()),
@@ -314,7 +316,13 @@ impl Hooks for Mod {
         }
         let right_shift = host.consume_click(MOD_ID, OPEN_EDITOR);
         if host.mod_screen() == Some(MOD_ID) {
-            if right_shift {
+            let close_requested = std::mem::take(
+                &mut *self
+                    .close_requested
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()),
+            );
+            if close_requested {
                 self.cancel_pending_work();
                 let camera = self.camera.lock().unwrap_or_else(|p| p.into_inner()).take();
                 host.mod_screen_close(MOD_ID);
@@ -332,6 +340,7 @@ impl Hooks for Mod {
                         camera.pitch
                     ));
                 }
+                return;
             } else if let Some(camera) = self
                 .camera
                 .lock()
@@ -536,6 +545,30 @@ impl Hooks for Mod {
         }
     }
 
+    fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
+        if host.mod_screen() != Some(MOD_ID) {
+            return;
+        }
+        if event.key == "key.keyboard.right.shift" && event.action == KeyAction::Press {
+            *self
+                .close_requested
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = true;
+        }
+        let Some(key) = movement_key(event.key) else {
+            return;
+        };
+        let mut movement = self.movement_keys.lock().unwrap_or_else(|p| p.into_inner());
+        match event.action {
+            KeyAction::Press | KeyAction::Repeat => {
+                movement.insert(key);
+            }
+            KeyAction::Release => {
+                movement.remove(key);
+            }
+        }
+    }
+
     fn window_resize(&self, _: &mut dyn ClientHost, event: &mut WindowResizeEvent) {
         *self.viewport_size.lock().unwrap_or_else(|p| p.into_inner()) =
             Some([event.gui_width as f32, event.gui_height as f32]);
@@ -546,24 +579,11 @@ impl Hooks for Mod {
         host: &dyn ClientHost,
         event: &mut ScreenKeyPressedPreEvent<'_>,
     ) -> mod_api::Flow {
-        if host.mod_screen() == Some(MOD_ID)
-            && matches!(
-                event.key,
-                "key.keyboard.w"
-                    | "key.keyboard.a"
-                    | "key.keyboard.s"
-                    | "key.keyboard.d"
-                    | "key.keyboard.space"
-                    | "key.keyboard.left.shift"
-                    | "key.keyboard.left.control"
-            )
-        {
-            if let Some(key) = movement_key(event.key) {
-                self.movement_keys
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .insert(key);
-            }
+        if host.mod_screen() == Some(MOD_ID) && event.key == "key.keyboard.escape" {
+            event.cancelled = true;
+            return mod_api::Flow::Cancel;
+        }
+        if host.mod_screen() == Some(MOD_ID) && event.key == "key.keyboard.right.shift" {
             event.cancelled = true;
             return mod_api::Flow::Cancel;
         }
@@ -585,9 +605,6 @@ impl Hooks for Mod {
         }
         if host.mod_screen() == Some(MOD_ID) && event.key == "key.keyboard.f" && !event.repeat {
             let editor = self.editor.lock().unwrap_or_else(|p| p.into_inner());
-            if editor.active_tool != core::ActiveTool::Selection {
-                return mod_api::Flow::Continue;
-            }
             let bounds = editor.selection();
             drop(editor);
             let Some(bounds) = bounds else {
@@ -623,30 +640,9 @@ impl Hooks for Mod {
 
     fn screen_key_released_pre(
         &self,
-        host: &dyn ClientHost,
-        event: &mut ScreenKeyReleasedPreEvent<'_>,
+        _: &dyn ClientHost,
+        _: &mut ScreenKeyReleasedPreEvent<'_>,
     ) -> mod_api::Flow {
-        if host.mod_screen() == Some(MOD_ID)
-            && matches!(
-                event.key,
-                "key.keyboard.w"
-                    | "key.keyboard.a"
-                    | "key.keyboard.s"
-                    | "key.keyboard.d"
-                    | "key.keyboard.space"
-                    | "key.keyboard.left.shift"
-                    | "key.keyboard.left.control"
-            )
-        {
-            if let Some(key) = movement_key(event.key) {
-                self.movement_keys
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .remove(key);
-            }
-            event.cancelled = true;
-            return mod_api::Flow::Cancel;
-        }
         mod_api::Flow::Continue
     }
 
@@ -661,9 +657,9 @@ impl Hooks for Mod {
                 let size = event.screen.rect[2];
                 let (mut l, mut r) = widths.unwrap_or_else(|| ui::panel_widths(size));
                 if left {
-                    l = (l + event.delta[0]).clamp(150.0, size * 0.38);
+                    l = (l + event.delta[0]).clamp(132.0, (size * 0.38).max(132.0));
                 } else {
-                    r = (r - event.delta[0]).clamp(150.0, size * 0.38);
+                    r = (r - event.delta[0]).clamp(132.0, (size * 0.38).max(132.0));
                 }
                 *widths = Some((l, r));
                 event.cancelled = true;
@@ -1352,7 +1348,17 @@ impl Hooks for Mod {
                 }
             }
         }
-        let Some(bounds) = editor.selection() else {
+        let preview_bounds = editor.selection().or_else(|| {
+            if host.mod_screen() != Some(MOD_ID)
+                || editor.active_tool != core::ActiveTool::Selection
+            {
+                return None;
+            }
+            let first = editor.first_corner()?;
+            let hit = self.current_cursor_block(host)?;
+            Some(core::Selection::new(first, core::BlockPos::new(hit[0], hit[1], hit[2])).bounds())
+        });
+        let Some(bounds) = preview_bounds else {
             let _ = event.draw.lines(&lines);
             return;
         };
@@ -1431,7 +1437,39 @@ impl Hooks for Mod {
             *self.panel_widths.lock().unwrap_or_else(|p| p.into_inner()),
             *self.panel_state.lock().unwrap_or_else(|p| p.into_inner()),
             target,
+            event.screen.mouse,
         );
+    }
+
+    fn screen_mouse_scrolled_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseScrolledPreEvent<'_>,
+    ) -> mod_api::Flow {
+        if host.mod_screen() != Some(MOD_ID) {
+            return mod_api::Flow::Continue;
+        }
+        let width = event.screen.rect[2];
+        let sizes = *self.panel_widths.lock().unwrap_or_else(|p| p.into_inner());
+        let (left, right) = sizes.unwrap_or_else(|| ui::panel_widths(width));
+        let x = event.screen.mouse[0];
+        if x <= left {
+            let mut state = self.panel_state.lock().unwrap_or_else(|p| p.into_inner());
+            let cell = ((left - 20.0) / 6.0 - 2.0).min(28.0);
+            let content_height = 56.0 + 6.0 * (cell + 2.0) + 10.0 + 210.0;
+            let max_scroll = (content_height - event.screen.rect[3]).max(0.0);
+            state.left_scroll =
+                (state.left_scroll - event.scroll[1] as f32 * 24.0).clamp(0.0, max_scroll);
+        } else if x >= width - right {
+            let mut state = self.panel_state.lock().unwrap_or_else(|p| p.into_inner());
+            let max_scroll = (542.0 - event.screen.rect[3]).max(0.0);
+            state.right_scroll =
+                (state.right_scroll - event.scroll[1] as f32 * 24.0).clamp(0.0, max_scroll);
+        } else {
+            return mod_api::Flow::Continue;
+        }
+        event.cancelled = true;
+        mod_api::Flow::Cancel
     }
 
     fn screen_mouse_button_pressed_pre(

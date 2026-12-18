@@ -229,6 +229,10 @@ pub struct EditorState {
 }
 
 impl EditorState {
+    pub fn first_corner(&self) -> Option<BlockPos> {
+        self.first_corner
+    }
+
     pub fn set_first_corner(&mut self, pos: BlockPos) {
         self.first_corner = Some(pos);
         self.second_corner = None;
