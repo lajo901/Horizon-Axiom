@@ -38,16 +38,16 @@ flowchart TD
 
 | Component | Responsibilities and public surface | Dependencies, reuse and limits |
 | --- | --- | --- |
-| `src/lib.rs` / `Mod` | Implements Horizon `Hooks`; registers two editor keys; owns camera, editor, tool radius/mode, sessions, queues and history. `player_command` handles session, return, Fill, Painter, Elevation and history commands. | Depends on `ClientHost`, `ServerHost`, UI and core. Tool-specific parsing and preview reads remain in hook code. The three edit tools share an operation adapter and executor. |
+| `src/lib.rs` / `Mod` | Implements Horizon `Hooks`; registers the Right Shift editor key; owns camera, editor, tool radius/mode, sessions, queues and history. `player_command` handles session, return, Fill, Painter, Elevation and history commands. | Depends on `ClientHost`, `ServerHost`, UI and core. Tool-specific parsing remains in hook code. The three edit tools share an operation adapter and executor; cursor targeting uses a pure ray helper and client `LevelRef::clip`. |
 | Input routing in `src/lib.rs` | Screen key, mouse press/release and drag hooks route panel, camera and tool input. | Press queues one-shot Selection/Elevation/Painter actions; there is no continuous stroke state. Queued work is canceled on editor close; switching tools does not cancel a queued click. Mouse releases are captured for all three buttons. |
 | `src/ui.rs` | `draw_editor`, `tool_at`, `right_action`, `panel_contains`, `panel_widths`; draws both docks, 34 icon cells, tool options, tabs and sections. | Draw code and hit regions duplicate layout constants. Only Elevation dropdown, radius, tabs, collapse and tool cells are interactive. Top menu, clipboard, palette, active block, history and world properties are largely static. |
 | `core::editor` | `ActiveTool`, `ToolCategory`, `ToolDefinition`, `TOOL_CATALOG`, and two-corner `EditorState`. | Catalog stores only a boolean `implemented`; it has no settings, lifecycle, activation/deactivation, preview or operation contract. Three tools are marked implemented even though they are partial. |
-| `core::selection` | Inclusive `Selection`, normalized bounds plus bounded `SelectionSet` with exact cuboid booleans, lazy iteration and checked transforms. | Pure; the existing UI still uses one cuboid. Region representation is exact but adjacent boxes are not merged. Explicit block sets and masks are absent. |
+| `core::selection` | Inclusive `Selection`, normalized bounds plus bounded `SelectionSet` with exact cuboid booleans, lazy iteration and checked transforms; sparse `ExplicitBlockSet`. | Pure; the existing UI still uses one cuboid. Region representation is exact but adjacent boxes are not merged. Masks are absent. |
 | `core::brush` / `core::brush_engine` | Legacy integer membership and weights plus `BrushConfig`, world-space sample/enumeration and `BrushStroke`. | Pure and tested, but existing Painter/Elevation still use their current loops. Stroke overlap uses maximum weight; arbitrary stroke-to-world editing is not wired. |
 | `core::elevation` | Five modes, names used in commands, and a one-sample `apply_elevation`. | Pure and reusable. Caller hardcodes strength and Smooth falloff. No stroke/rate/smoothing/height settings. |
 | `core::operation` | `PlannedOperation`, `EditOperation`, `BlockChange`, `OperationWorld`, and `execute_operation` model dimension-scoped planning, validation, execution and rollback. | Pure apart from the `OperationWorld` adapter. Each change stores original, expected and replacement states. The SDK API exposes a dimension identifier but no stable save UUID here; player ID and logout cleanup scope the history map. |
 | `core::history` | Stores whole operations on bounded undo/redo stacks and moves entries through an in-flight transition without cloning them. | Pure and reusable. Fill, Painter and Elevation use it. Oversized entries return an error. Limits count operations and block changes, not exact heap bytes; no persistence or stroke grouping. |
-| Horizon access | Client reads camera, hit, held stack, surface heights and screen state; server reads columns/block states and applies `BlockEdit`. | Calls are made directly by hook code. SDK provides `surface_heights`, `read_columns`, individual `LevelRef::block_state`, `level_is_loaded`, `edit_blocks`, and biome read/write methods. `read_columns` is heightmap-relative, not an arbitrary region read. `edit_blocks` skips unloaded columns and does not run neighbor updates or drops. |
+| Horizon access | Client reads camera, GUI cursor, screen dimensions, client surface heights and clips cursor rays; server reads columns/block states and applies `BlockEdit`. | Calls are made by hook code. SDK provides `ClientHost::cursor`, `ScreenView`, `Camera`, `LevelRef::clip`, `surface_heights`, `read_columns`, individual `block_state`, `level_is_loaded`, `edit_blocks`, and biome read/write methods. `read_columns` is heightmap-relative, not an arbitrary region read. `clip` does not load chunks; `edit_blocks` skips unloaded columns and does not run neighbor updates or drops. |
 | Manifest and settings | `horizon-mod.toml` pins Horizon/game and declares registry capability. English key labels are in `assets/axiom_horizon/lang/en_us.json`. | No editor settings are persisted. In-memory state resets with the mod. Unit tests cover surface mapping, brush falloff, operation validation/execution, history and partial rollback; UI, input lifecycle and real Horizon integration remain untested. |
 
 ## Verified feature state
@@ -56,7 +56,7 @@ flowchart TD
 - Left/right docks are drawn; their borders can be resized. WASD, Space, Shift, Ctrl and middle drag are routed to camera movement/look.
 - Selection stores two block positions, derives inclusive bounds and draws a cuboid outline. LMB starts/replaces the first corner; RMB sets the second.
 - Elevation has five mode values, radius 1–32, one click per operation and a world preview. The current server write is one surface-layer change per affected column; it is not a continuous stroke. All modes are recorded in shared history.
-- Painter queues one click using the main-hand placeable block and a circular set of surface columns. Its position currently uses the wrong side of the heightmap boundary (finding A-01).
+- Painter queues one click using the main-hand placeable block and a circular set of surface columns. Pointer targeting now uses the cursor ray; game verification is pending.
 - Fill Selection uses F while Selection is active; it validates the open session, inclusive bounds, dimension, state, loaded blocks and caps the request at 1,048,576 blocks and 65,536 columns. It scans individual block positions before issuing one bulk write.
 - Ctrl+Z/Ctrl+Y applies history for Fill, Painter and Elevation. Conflict checks compare each current block against the operation's expected state. Histories are in-memory and scoped by player and dimension.
 - The main menu labels, clipboard contents, palette swatches, active-block panel and world-property rows do not yet perform their apparent functions. The “Ctrl+C to copy selection” hint is not backed by a key handler.
@@ -130,7 +130,7 @@ Fill checks every position by calling `LevelRef::block_state` once per block on 
 
 ### A-08 — Input routing has no unified pointer lifecycle — Important (partially resolved)
 
-Tool edits are applied from mouse-down events. There is no common pointer state, drag interpolation, stroke grouping or cancellation callback. Middle-button press/drag are captured for camera look, but the middle release may reach the underlying screen because the release hook only cancels LMB/RMB or releases over a panel.
+Tool edits are applied from mouse-down events. There is no common pointer state, drag interpolation, stroke grouping or cancellation callback. Middle-button press/drag/release are captured for camera look; only LMB/RMB can queue current tool actions.
 
 - Affected: input hooks in `src/lib.rs`, future brush engine.
 - Resolution: middle-button release is now captured symmetrically with its camera drag; closing clears queued work and captured resize/movement state. There is still no common pointer router, drag interpolation, stroke grouping, or tool-switch cancellation state.
@@ -164,6 +164,17 @@ Elevation and Painter rebuild a circle of columns and issue a client surface-hei
 - Breaking: no.
 - Verification: pure geometry tests and frame profiling later.
 
+### A-12 — Preview and clicks used camera-center targeting — Important (source-confirmed; runtime outcome pending)
+
+Both tool previews and mouse handlers used `ClientHost::view_hit()`, which is the block along the camera view ray and accepts no cursor coordinates. The custom editor frees the pointer. Screen hooks expose the current pointer in logical GUI pixels, so moving the pointer did not move the preview target. A world click used the same center ray; when that ray missed, the event was canceled but no tool operation was queued.
+
+- Affected: `src/lib.rs::render_level_stage`, `screen_render_post`, and `screen_mouse_button_pressed_pre`.
+- SDK evidence: `ScreenView.mouse` / `ClientHost::cursor`, `ScreenView.rect`, `Camera` orientation/FOV, `window_resize` GUI dimensions, and client `LevelRef::clip` are documented in the pinned SDK.
+- Resolution: added pure `core::cursor_ray`; preview, Target Info and world clicks now resolve a cursor ray against the loaded client level. UI panels still capture their own clicks; LMB/RMB tool semantics and MMB camera-look semantics remain unchanged.
+- Root-cause limit: source proves the coordinate mismatch and silent no-target path. Whether the hook fired on the user's exact failed click remains unknown without a game run.
+- Breaking: world targeting changes from the view center to the actual cursor as requested; the custom ray is bounded by the extracted camera far distance and cannot reach unloaded client columns.
+- Verification: pure ray tests and Rust checks; manual in-game verification required.
+
 ## Horizon SDK findings
 
 - `surface_heights` returns one above the highest block counted by the heightmap; unloaded columns return `None`.
@@ -183,12 +194,13 @@ Elevation and Painter rebuild a circle of columns and issue a client surface-hei
 - Extended bounded history to store whole operations with original, expected, and replacement states. New edits invalidate Redo, and oversized operations are rejected before writing.
 - Corrected the history panel label to include Fill, Painter, and Elevation.
 - Added `docs/BEHAVIOR_RESEARCH.md` so later tasks can distinguish source facts, game observations, historical reports, and open questions.
+- Added a cursor-ray targeting helper shared by mouse clicks, previews and Target Info; documented the source-confirmed cause and runtime uncertainties in `docs/INPUT_PREVIEW_INVESTIGATION.md`.
 
 ## Verification
 
 - `cargo fmt` — passed.
 - `cargo check` — passed against the repository's pinned local Horizon SDK and native mod manifest.
-- `cargo test` — passed: 33 unit tests, 0 failures; no doctests are defined.
+- `cargo test` — passed: 36 unit tests, 0 failures; no doctests are defined.
 - `git diff --check` — passed after the final documentation update.
 - The Horizon launcher and game were not started, so no in-game behavior is claimed as validated.
 
@@ -205,7 +217,7 @@ Elevation and Painter rebuild a circle of columns and issue a client surface-hei
 
 - `cargo fmt` — passed.
 - `cargo check` — passed against the pinned local Horizon SDK.
-- `cargo test` — passed: 33 unit tests, 0 failures; no doctests are defined.
+- `cargo test` — passed: 36 unit tests, 0 failures; no doctests are defined.
 - `git diff --check` — run after final documentation updates.
 - No game or launcher was started.
 

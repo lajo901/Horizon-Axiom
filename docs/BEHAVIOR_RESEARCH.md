@@ -18,7 +18,7 @@ This log records behavior established from the Rust source and the pinned Horizo
 - **Source-confirmed:** If the editor screen cannot open or the client cannot send the session-open command, startup clears the saved camera and pending input state. A server-side session rejection has no acknowledgement path yet.
 - **Game-observed:** No current-revision game observation is recorded.
 - **Unknown:** Behavior if the server rejects the session-open request after the client successfully queues it, or if the client disconnects during a pending operation.
-- **Game-observed (user-reported; exact build/tool not yet identified):** The active tool preview did not follow the cursor and mouse presses did not trigger it. This requires a separate input/preview integration investigation; Task 003 leaves existing hooks unchanged.
+- **Historical game observation (user-reported; exact build/tool not identified):** The active tool preview did not follow the cursor and mouse presses did not trigger it. Task 004 corrected the source-confirmed camera-ray/cursor-ray mismatch; current-game behavior has not been rechecked.
 
 ## Selection
 
@@ -36,7 +36,7 @@ This log records behavior established from the Rust source and the pinned Horizo
 
 - **Source-confirmed:** Radius is configurable from 1 to 32 blocks. Modes are Raise, Lower, Flatten, Flatten Up, and Flatten Down. LMB uses the selected mode; RMB always uses Lower.
 - **Source-confirmed:** Each press queues one edit. On the next client tick, it is sent to the server. The clicked block and button are captured on press; the current radius and selected mode are read when the queue drains. The server reads loaded surface columns and writes at most one surface block per affected column. The operation uses strength 1 and Smooth falloff, so this is not a continuous stroke and currently has no configurable strength or falloff.
-- **Source-confirmed:** The target height comes from the block under the crosshair plus one. Flatten variants move toward that target. Elevation operations are now included in the same bounded Undo/Redo history as Fill and Painter.
+- **Source-confirmed:** The target height comes from the block under the cursor ray plus one. Flatten variants move toward that target. Elevation operations are now included in the same bounded Undo/Redo history as Fill and Painter.
 - **Preview:** While Elevation is active, the preview samples the circular horizontal footprint against client surface heights. It draws only cells where the selected mode predicts a height change; colors vary by mode. Preview and edits are limited to loaded columns.
 - **Mouse lifecycle:** Press applies/queues the action; release is captured and does not repeat or extend it. There is no interpolation between pointer positions.
 - **Cancel:** Closing before the next tick discards a queued Elevation edit. After its command is sent, closing does not undo it.
@@ -58,13 +58,23 @@ This log records behavior established from the Rust source and the pinned Horizo
 - **Source-confirmed:** Falloff supports Constant, Linear, and Smooth weights. All return zero outside radius; at zero radius, only the center has weight 1. Elevation currently hardcodes Smooth.
 - **Unknown:** Brush orientation, inner radius, masks, continuous strokes, volumetric operation, and brush-shape selection are not implemented.
 
+## Input targeting and previews
+
+- **Source-confirmed:** The custom editor screen is checked by `host.mod_screen()`. Its press hook reads `ScreenView.mouse` and `ScreenView.rect` in GUI pixels; panel hits and resize dividers consume clicks. Screen hooks use GLFW numbering: LMB 0, RMB 1, MMB 2.
+- **Source-confirmed:** Before Task 004, preview, Target Info and tool clicks called `view_hit()`, the camera-view block hit that takes no pointer coordinate. The detached camera and free GUI cursor are independent; consequently preview followed the view center.
+- **SDK-confirmed:** `ClientHost::cursor()` uses the same logical GUI pixels; `ScreenView.rect` supplies the GUI viewport. `Camera` supplies position/yaw/pitch/FOV/far distance. `LevelRef::clip` accepts a world-space ray and outline/collider choice, does not load chunks, and may return `None` for unloaded columns or invalid/traversal-limited rays.
+- **Source-confirmed:** Current code builds a normalized ray from cursor position and camera yaw/pitch/FOV, then calls client `LevelRef::clip` with outline blocks and no fluids. Preview, Target Info and LMB/RMB tool actions share this target calculation. Preview is suppressed over the editor docks.
+- **Source-confirmed:** LMB queues Selection first corner, current Elevation mode, or Painter when a held placeable block exists. RMB queues Selection second corner or Elevation Lower. MMB does not edit; its drag changes camera orientation. A no-hit click is canceled by the editor screen but queues no operation.
+- **Inference:** The previous pointer/view-ray mismatch explains the reported preview offset and clicks appearing inert when the center ray missed or diverged from the pointer. The source does not prove that the screen hook fired for the user's particular runtime press.
+- **Unknown / game test required:** Cursor-ray parity across GUI scales, modified FOV/shaders, camera changes and edge coordinates; user confirmation that Painter/Elevation/Selection now respond in-game.
+
 ## Brush Engine and SelectionSet
 
 - **Source-confirmed:** `BrushConfig` samples integer block positions at their centers in world coordinates, transforms to local coordinates by inverse yaw/pitch/roll, and evaluates Sphere/Cube/Cylinder boundaries with independent axis radii. Two-dimensional sampling ignores local Y; three-dimensional sampling uses it.
 - **Source-confirmed:** Configuration rejects non-finite inputs, negative/zero active radii, strength outside 0..=1 and inner radius outside 0..=1. Inner radius is a fraction of the normalized outer boundary. Constant falloff is full only through the inner region, then drops to zero; Linear and Smooth fade to zero at the outer boundary.
 - **Source-confirmed:** Enumeration is sorted x/y/z, unique by construction and rejects bounding boxes that exceed the configured sample cap or integer coordinates. Stroke interpolation spacing is no greater than half the smallest active radius or 0.25 blocks, whichever is smaller; overlaps combine using maximum weight. Stroke centers are an immutable configuration snapshot and cancellation discards them.
 - **Source-confirmed:** `SelectionSet` uses disjoint cuboid regions and avoids eagerly storing block positions. Replace/Add/Subtract/Intersect are exact; Add subtracts existing regions from incoming regions. Iteration is lazy and deterministic. Adjacent regions remain separate. Limits are 256 regions and 1,048,576 blocks; transforms use checked coordinates. `ExplicitBlockSet` supports sparse selections with sorted unique coordinates and the same maximum block count.
-- **Source-confirmed:** Existing Painter, Elevation, Fill, current UI selection, and history do not yet consume the new engine or `SelectionSet`; their algorithms and interactions are unchanged.
+- **Source-confirmed:** Existing Painter, Elevation, Fill, current UI selection, and history do not yet consume the new BrushConfig/BrushStroke or `SelectionSet`; their algorithms are unchanged. Cursor targeting is a separate input correction.
 - **Unknown:** The new pure engine has no game-observed integration, preview, or brush UI. Selection UI boolean controls are not implemented.
 
 ## Shared edit operations and history
@@ -98,7 +108,7 @@ This log records behavior established from the Rust source and the pinned Horizo
 
 ## Next research and implementation order
 
-1. Investigate the reported cursor-follow and mouse-press failure in the current game build, without conflating it with the unintegrated pure engine.
+1. Verify Task 004's cursor-follow and click routing in the current game build; report any remaining failure with hook/target/dispatch observations.
 2. Integrate the Brush Engine into Painter or Elevation with behavior-preserving tests and single-operation stroke history.
 3. Add UI controls for SelectionSet operations, then complete Elevation modes, configurable falloff, smoothing, preview and continuous strokes.
 4. Add more tools only after recording their behavior and shared requirements.

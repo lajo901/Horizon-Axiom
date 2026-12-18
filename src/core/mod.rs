@@ -1,5 +1,6 @@
 mod brush;
 mod brush_engine;
+mod cursor_ray;
 mod editor;
 mod elevation;
 mod history;
@@ -12,6 +13,7 @@ pub use brush_engine::{
     BrushConfig, BrushError, BrushSample, BrushStroke, DEFAULT_MAX_BRUSH_SAMPLES, Dimensionality,
     Orientation,
 };
+pub use cursor_ray::{RayError, WorldRay, cursor_ray};
 pub use editor::{ActiveTool, EditorState, TOOL_CATALOG, ToolCategory, ToolDefinition};
 pub use elevation::{ElevationMode, apply_elevation};
 pub use history::{EditHistory, HistoryDirection, HistoryError};

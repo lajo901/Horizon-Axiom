@@ -2,11 +2,12 @@ pub mod core;
 mod ui;
 
 use mod_api::{
-    self, BlockEdit, BlockRun, CameraPoseEvent, ClientHost, ClientTickPostEvent, Hand, Heightmap,
-    Hooks, KeyConflictContext, KeyRegistration, MouseButtonPreEvent, PlayerCommandEvent,
-    PlayerLoggedOutEvent, Registrar, RegistrationContext, RenderLevelStage, RenderLevelStageEvent,
-    ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent, ScreenMouseButtonPressedPreEvent,
-    ScreenRenderPostEvent, ServerHost, Text, WorldDepth, WorldLine, WorldQuad,
+    self, BlockEdit, BlockRun, CameraPoseEvent, ClientHost, ClientTickPostEvent, ClipBlock,
+    ClipFluid, Hand, Heightmap, Hooks, KeyConflictContext, KeyRegistration, MouseButtonPreEvent,
+    PlayerCommandEvent, PlayerLoggedOutEvent, Registrar, RegistrationContext, RenderLevelStage,
+    RenderLevelStageEvent, ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost, Text, WindowResizeEvent,
+    WorldDepth, WorldLine, WorldQuad,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -29,6 +30,7 @@ struct Mod {
     pending_history: Mutex<Vec<HistoryAction>>,
     histories: Mutex<HashMap<(u128, String), core::EditHistory<mod_api::BlockState>>>,
     panel_widths: Mutex<Option<(f32, f32)>>,
+    viewport_size: Mutex<Option<[f32; 2]>>,
     resize_drag: Mutex<Option<bool>>,
     panel_state: Mutex<ui::PanelState>,
 }
@@ -178,6 +180,7 @@ impl Default for Mod {
             pending_history: Mutex::new(Vec::new()),
             histories: Mutex::new(HashMap::new()),
             panel_widths: Mutex::new(None),
+            viewport_size: Mutex::new(None),
             resize_drag: Mutex::new(None),
             panel_state: Mutex::new(ui::PanelState::default()),
         }
@@ -282,6 +285,16 @@ impl Mod {
                 }
             }
         }
+    }
+
+    fn current_cursor_block(&self, host: &dyn ClientHost) -> Option<[i32; 3]> {
+        let viewport = (*self.viewport_size.lock().unwrap_or_else(|p| p.into_inner()))?;
+        let cursor = host.cursor();
+        let sizes = *self.panel_widths.lock().unwrap_or_else(|p| p.into_inner());
+        if ui::panel_contains(cursor, viewport[0], sizes) {
+            return None;
+        }
+        cursor_block(host, cursor, [0.0, 0.0, viewport[0], viewport[1]])
     }
 }
 
@@ -521,6 +534,11 @@ impl Hooks for Mod {
             event.yaw = camera.yaw;
             event.pitch = camera.pitch;
         }
+    }
+
+    fn window_resize(&self, _: &mut dyn ClientHost, event: &mut WindowResizeEvent) {
+        *self.viewport_size.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some([event.gui_width as f32, event.gui_height as f32]);
     }
 
     fn screen_key_pressed_pre(
@@ -1201,13 +1219,13 @@ impl Hooks for Mod {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut lines = Vec::new();
         if host.mod_screen() == Some(MOD_ID) && editor.active_tool == core::ActiveTool::Elevation {
-            if let Some((_, hit)) = host.view_hit() {
+            if let Some(hit) = self.current_cursor_block(host) {
                 let radius = *self.radius.lock().unwrap_or_else(|p| p.into_inner()) as i32;
                 let mut columns = Vec::new();
                 for z in -radius..=radius {
                     for x in -radius..=radius {
                         if x * x + z * z <= radius * radius {
-                            columns.push((hit.block_x + x, hit.block_z + z));
+                            columns.push((hit[0] + x, hit[2] + z));
                         }
                     }
                 }
@@ -1218,12 +1236,12 @@ impl Hooks for Mod {
                         .elevation_mode
                         .lock()
                         .unwrap_or_else(|p| p.into_inner());
-                    let target_y = hit.block_y.saturating_add(1);
+                    let target_y = hit[1].saturating_add(1);
                     let mut quads = Vec::new();
                     for ((x, z), h) in columns.into_iter().zip(heights) {
                         if let Some(y) = h {
-                            let dx = x - hit.block_x;
-                            let dz = z - hit.block_z;
+                            let dx = x - hit[0];
+                            let dz = z - hit[2];
                             let distance = ((dx * dx + dz * dz) as f32).sqrt();
                             let next_height = core::apply_elevation(
                                 mode,
@@ -1286,13 +1304,13 @@ impl Hooks for Mod {
             }
         }
         if host.mod_screen() == Some(MOD_ID) && editor.active_tool == core::ActiveTool::Painter {
-            if let Some((_, hit)) = host.view_hit() {
+            if let Some(hit) = self.current_cursor_block(host) {
                 let radius = *self.radius.lock().unwrap_or_else(|p| p.into_inner()) as i32;
                 let mut columns = Vec::new();
                 for z in -radius..=radius {
                     for x in -radius..=radius {
                         if x * x + z * z <= radius * radius {
-                            columns.push((hit.block_x + x, hit.block_z + z));
+                            columns.push((hit[0] + x, hit[2] + z));
                         }
                     }
                 }
@@ -1395,9 +1413,9 @@ impl Hooks for Mod {
             return;
         }
 
-        let target = host
-            .view_hit()
-            .map(|(_, hit)| [hit.block_x, hit.block_y, hit.block_z]);
+        let rect = event.screen.rect;
+        *self.viewport_size.lock().unwrap_or_else(|p| p.into_inner()) = Some([rect[2], rect[3]]);
+        let target = cursor_block(host, event.screen.mouse, rect);
         let editor = self
             .editor
             .lock()
@@ -1511,18 +1529,18 @@ impl Hooks for Mod {
         if event.button == 0 || event.button == 1 {
             match editor.active_tool {
                 core::ActiveTool::Elevation => {
-                    if let Some((_, hit)) = host.view_hit() {
+                    if let Some(hit) = cursor_block(host, mouse, rect) {
                         self.pending_edits
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .push(PendingElevation {
                                 button: event.button,
-                                block: [hit.block_x, hit.block_y, hit.block_z],
+                                block: hit,
                             });
                     }
                 }
                 core::ActiveTool::Painter if event.button == 0 => {
-                    if let Some((_, hit)) = host.view_hit() {
+                    if let Some(hit) = cursor_block(host, mouse, rect) {
                         let block_state = host
                             .local_held_stack(Hand::Main)
                             .and_then(|stack| host.item_block(stack.item()))
@@ -1538,15 +1556,15 @@ impl Hooks for Mod {
                                 .unwrap_or_else(|p| p.into_inner())
                                 .push(PendingPaint {
                                     dimension,
-                                    center: [hit.block_x, hit.block_z],
+                                    center: [hit[0], hit[2]],
                                     block_state,
                                 });
                         }
                     }
                 }
                 core::ActiveTool::Selection => {
-                    if let Some((_, hit)) = host.view_hit() {
-                        let pos = core::BlockPos::new(hit.block_x, hit.block_y, hit.block_z);
+                    if let Some(hit) = cursor_block(host, mouse, rect) {
+                        let pos = core::BlockPos::new(hit[0], hit[1], hit[2]);
                         if event.button == 0 {
                             editor.set_first_corner(pos);
                         } else {
@@ -1560,6 +1578,35 @@ impl Hooks for Mod {
         event.cancelled = true;
         mod_api::Flow::Cancel
     }
+}
+
+fn cursor_block(host: &dyn ClientHost, cursor: [f32; 2], rect: [f32; 4]) -> Option<[i32; 3]> {
+    let [x, y, width, height] = rect;
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let camera = host.camera()?;
+    let ray = core::cursor_ray(
+        camera.position,
+        f64::from(camera.yaw),
+        f64::from(camera.pitch),
+        f64::from(camera.fov_degrees),
+        [f64::from(cursor[0] - x), f64::from(cursor[1] - y)],
+        [f64::from(width), f64::from(height)],
+    )
+    .ok()?;
+    let reach = f64::from(camera.far);
+    if !reach.is_finite() || reach <= 0.0 {
+        return None;
+    }
+    let to = [
+        ray.origin[0] + ray.direction[0] * reach,
+        ray.origin[1] + ray.direction[1] * reach,
+        ray.origin[2] + ray.direction[2] * reach,
+    ];
+    let level = host.level(&camera.dimension)?;
+    let hit = level.clip(host, ray.origin, to, ClipBlock::Outline, ClipFluid::None)?;
+    (!hit.miss && !hit.world_border).then_some(hit.block)
 }
 
 fn movement_key(key: &str) -> Option<&'static str> {

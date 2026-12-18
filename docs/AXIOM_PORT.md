@@ -18,6 +18,10 @@ The Axiom UI lists 34 tools. Selection supports two-corner bounds and Fill Selec
 
 Fill Selection, Painter, and Elevation create plans of unique coordinates and replacement states. Validation checks world/build-height bounds, reads loaded blocks, captures original states, and removes no-op changes. Horizon `edit_blocks` applies complete typed states through a bulk edit. A mismatched changed count triggers readback and a best-effort rollback of positions that still match the operation's replacement state; only confirmed residual changes are retained in history. The SDK does not promise atomic writes, so rollback reports any remaining or unreadable changes.
 
+## Cursor targeting
+
+The editor's free GUI pointer is converted to a normalized world ray from GUI pixels, viewport size, and the current camera yaw/pitch/FOV. The same loaded-level outline clip target drives Painter/Elevation previews, Target Info, and click actions. This fixes the previous use of the camera-center `view_hit()` for pointer interactions. Runtime behavior still needs user verification; the SDK clip cannot load distant chunks and may return no hit for unloaded or invalid rays.
+
 ## Shared brush and selection foundations
 
 `BrushConfig` is a game-independent world-space sampler with sphere, cube, and cylinder shapes; independent radii; Euler orientation; 2D/3D modes; fractional centers; inner radius; falloff and strength. Block positions are sampled at their centers (`integer + 0.5`). Constant falloff is full only in the inner region and zero across the outer transition; Linear and Smooth fade from inner radius to the outer boundary. Enumeration uses deterministic x/y/z order and a sample cap. `BrushStroke` interpolates pointer samples with spacing no greater than half the smallest active radius or 0.25 blocks, whichever is smaller, and merges repeated block influence by maximum weight.
